@@ -168,3 +168,62 @@ describe('anthropicBinding', () => {
     expect(result.lastResponse).toBe(maxTokensWithToolUse);
   });
 });
+
+describe('anthropicBinding.classifyOutcome', () => {
+  const withStop = (stopReason: string | null) =>
+    ({ ...finalResponse, stop_reason: stopReason }) as unknown as Anthropic.Message;
+
+  it.each([
+    ['end_turn', 'success'],
+    ['stop_sequence', 'success'],
+    ['tool_use', 'tool_calls'],
+    ['max_tokens', 'incomplete'],
+    ['model_context_window_exceeded', 'incomplete'],
+    ['pause_turn', 'incomplete'],
+    ['refusal', 'refused'],
+    ['some_future_reason', 'unknown'],
+  ] as const)('classifies stop_reason %s as %s', (stopReason, status) => {
+    expect(anthropicBinding.classifyOutcome!(withStop(stopReason))).toEqual({
+      status,
+      finishReason: stopReason,
+    });
+  });
+
+  it('classifies a missing stop_reason as unknown with no finishReason', () => {
+    expect(anthropicBinding.classifyOutcome!(withStop(null))).toEqual({
+      status: 'unknown',
+      finishReason: undefined,
+    });
+  });
+
+  it.each([
+    ['success', finalResponse, 'end_turn', 2],
+    ['incomplete', maxTokensWithToolUse, 'max_tokens', 2],
+    ['refused', refusalWithToolUse, 'refusal', 2],
+  ] as const)(
+    'reports a %s outcome through runAgent without running tools on the terminal turn',
+    async (status, terminal, finishReason, messageCount) => {
+      let executed = 0;
+      const weather = tool({
+        name: 'get_weather',
+        description: 'Get weather',
+        schema: z.object({ location: z.string() }),
+        jsonSchema: { type: 'object', properties: { location: { type: 'string' } } },
+        execute: () => {
+          executed++;
+          return '72°F';
+        },
+      });
+      const result = await runAgent({
+        binding: anthropicBinding,
+        callModel: () => Promise.resolve(terminal),
+        tools: [weather],
+        initialMessages: [{ role: 'user', content: 'Weather in SF?' }],
+      });
+      expect(executed).toBe(0);
+      expect(result.reason).toBe('done');
+      expect(result.outcome).toEqual({ status, finishReason });
+      expect(result.messages).toHaveLength(messageCount);
+    },
+  );
+});

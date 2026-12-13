@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`result.outcome` tells success apart from truncated and refused
+  answers.** `reason: 'done'` stays as it was; the new optional
+  `outcome: { status, finishReason }` says how `lastResponse` finished:
+  `'success'`, `'tool_calls'`, `'incomplete'`, `'refused'` or `'unknown'`,
+  plus the provider's raw finish value. It is present whenever `lastResponse`
+  is.
+- **Optional `ProviderBinding.classifyOutcome(response)`.** All three shipped
+  bindings implement it (Anthropic `stop_reason`, OpenAI `finish_reason` and
+  `message.refusal`, Gemini `finishReason` and `promptFeedback.blockReason`).
+  Bindings without it get an outcome derived from `isDone` and
+  `extractToolCalls`. Existing bindings and result types compile unchanged.
+- `outcomeOf(binding, response)`, plus the `ModelOutcome` and
+  `ModelOutcomeStatus` types, exported from the package root.
+
+### Changed
+
+- When a binding implements `classifyOutcome`, a turn runs tools only if it
+  is classified `'tool_calls'`; an incomplete, refused or unknown turn is
+  terminal even if `extractToolCalls` returned calls.
+- `openaiBinding` no longer extracts or folds `tool_calls` from a response
+  that also carries a `message.refusal`.
+
 ## [0.1.1] - 2026-08-05
 
 Documentation-only release. The published artifact (`dist/`) is byte-identical

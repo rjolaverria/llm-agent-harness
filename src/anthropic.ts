@@ -1,7 +1,7 @@
 // Reference binding for @anthropic-ai/sdk (type-only optional peer dependency).
 // ~60 lines — copy it and own it if you'd rather not depend on this subpath.
 import type Anthropic from '@anthropic-ai/sdk';
-import type { ProviderBinding, ToolResultItem } from './types.js';
+import type { ModelOutcome, ProviderBinding, ToolResultItem } from './types.js';
 import type { AnyToolDefinition } from './tool.js';
 
 export const anthropicBinding: ProviderBinding<Anthropic.Message, Anthropic.MessageParam> = {
@@ -40,6 +40,27 @@ export const anthropicBinding: ProviderBinding<Anthropic.Message, Anthropic.Mess
     const safeContent =
       content.length > 0 ? content : [{ type: 'text' as const, text: '[response truncated]' }];
     return { role: 'assistant', content: safeContent };
+  },
+
+  classifyOutcome(response): ModelOutcome {
+    const finishReason = response.stop_reason ?? undefined;
+    switch (response.stop_reason) {
+      case 'end_turn':
+      case 'stop_sequence':
+        return { status: 'success', finishReason };
+      case 'tool_use':
+        return { status: 'tool_calls', finishReason };
+      // pause_turn: a long-running server tool paused the turn; send the
+      // response back as-is to let the model continue.
+      case 'max_tokens':
+      case 'model_context_window_exceeded':
+      case 'pause_turn':
+        return { status: 'incomplete', finishReason };
+      case 'refusal':
+        return { status: 'refused', finishReason };
+      default:
+        return { status: 'unknown', finishReason };
+    }
   },
 
   toToolResultMessage(results: ToolResultItem[]) {

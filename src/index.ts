@@ -1,4 +1,11 @@
-export type { ProviderBinding, ToolCallRequest, ToolContext, ToolResultItem } from './types.js';
+export type {
+  ModelOutcome,
+  ModelOutcomeStatus,
+  ProviderBinding,
+  ToolCallRequest,
+  ToolContext,
+  ToolResultItem,
+} from './types.js';
 export {
   tool,
   validateToolArgs,
@@ -9,6 +16,7 @@ export {
 } from './tool.js';
 export {
   runAgent,
+  outcomeOf,
   type AgentStep,
   type BeforeToolCallOutcome,
   type RunAgentOptions,

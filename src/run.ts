@@ -1,5 +1,5 @@
 import { agentLoop, type AgentLoopAbortSignal, type AgentLoopErrorAction } from 'llm-agent-loop';
-import type { ProviderBinding, ToolCallRequest, ToolResultItem } from './types.js';
+import type { ModelOutcome, ProviderBinding, ToolCallRequest, ToolResultItem } from './types.js';
 import { stringifyToolResult, validateToolArgs, type AnyToolDefinition } from './tool.js';
 
 export interface AgentStep<TResponse> {
@@ -41,6 +41,14 @@ export interface RunAgentResult<TResponse, TMessage> {
   /** Complete transcript, final assistant answer included. */
   messages: TMessage[];
   lastResponse: TResponse | undefined;
+  /**
+   * How `lastResponse` finished. Present whenever `lastResponse` is. With
+   * `reason: 'done'` it tells a normal answer (`'success'`) apart from a
+   * truncated (`'incomplete'`), refused or filtered (`'refused'`), or
+   * unrecognized (`'unknown'`) finish. Comes from `binding.classifyOutcome`
+   * when the binding has it; otherwise it is derived (see {@link outcomeOf}).
+   */
+  outcome?: ModelOutcome;
   reason: RunAgentReason;
   turns: number;
   toolCallsMade: number;
@@ -64,6 +72,45 @@ class MaxToolErrorsStop extends Error {
   constructor() {
     super('maxToolErrors exceeded');
   }
+}
+
+/**
+ * Classify how a response finished. Uses `binding.classifyOutcome` when
+ * present. Otherwise derives it: `'success'` when `isDone`, `'tool_calls'`
+ * when tool calls were extracted, and `'unknown'` for anything else, with no
+ * `finishReason`.
+ */
+export function outcomeOf<TResponse, TMessage>(
+  binding: ProviderBinding<TResponse, TMessage>,
+  response: TResponse,
+): ModelOutcome {
+  if (binding.classifyOutcome !== undefined) {
+    return binding.classifyOutcome(response);
+  }
+  if (binding.isDone(response)) {
+    return { status: 'success', finishReason: undefined };
+  }
+  if (binding.extractToolCalls(response).length > 0) {
+    return { status: 'tool_calls', finishReason: undefined };
+  }
+  return { status: 'unknown', finishReason: undefined };
+}
+
+/**
+ * A turn is terminal when the binding says it is done, when it requested no
+ * tools, or when the binding classifies it as anything other than a normal
+ * tool-call finish. Terminal turns never run tools.
+ */
+function isTerminal<TResponse, TMessage>(
+  binding: ProviderBinding<TResponse, TMessage>,
+  response: TResponse,
+): boolean {
+  return (
+    binding.isDone(response) ||
+    binding.extractToolCalls(response).length === 0 ||
+    (binding.classifyOutcome !== undefined &&
+      binding.classifyOutcome(response).status !== 'tool_calls')
+  );
 }
 
 export async function runAgent<TResponse, TMessage>(
@@ -145,8 +192,7 @@ export async function runAgent<TResponse, TMessage>(
       }
       return callModel(ctx.messages);
     },
-    stopCondition: (response) =>
-      binding.isDone(response) || binding.extractToolCalls(response).length === 0,
+    stopCondition: (response) => isTerminal(binding, response),
     onError: (error, info) => {
       if (error instanceof MaxToolErrorsStop) {
         return 'stop';
@@ -232,6 +278,9 @@ export async function runAgent<TResponse, TMessage>(
   return {
     messages,
     lastResponse: loopResult.lastResponse,
+    ...(loopResult.lastResponse !== undefined
+      ? { outcome: outcomeOf(binding, loopResult.lastResponse) }
+      : {}),
     reason,
     turns,
     toolCallsMade: ctx.toolCallsMade,
