@@ -13,12 +13,18 @@ import { outcomeOf, runAgent, tool } from '../src/index.js';
 import { openaiResponsesBinding, toOpenAIResponsesTools } from '../src/openai-responses.js';
 
 const weatherSchema = z.object({ location: z.string() });
+// Counted in execute itself: toolCallsMade also counts requests that were
+// blocked, invalid or never run, so it can't show that the tool ran.
+let weatherRuns = 0;
 const weather = tool({
   name: 'get_weather',
   description: 'Get the current weather for a location.',
   schema: weatherSchema,
   jsonSchema: z.toJSONSchema(weatherSchema),
-  execute: ({ location }) => `The weather in ${location} is sunny and 72°F.`,
+  execute: ({ location }) => {
+    weatherRuns += 1;
+    return `The weather in ${location} is sunny and 72°F.`;
+  },
 });
 
 async function main() {
@@ -40,19 +46,28 @@ async function main() {
     initialMessages: [{ role: 'user', content: 'What is the weather in San Francisco?' }],
   });
 
-  console.log('reason:', result.reason);
-  console.log(
-    'outcome:',
-    result.lastResponse && outcomeOf(openaiResponsesBinding, result.lastResponse),
-  );
-  console.log('turns:', result.turns);
-  console.log('final text:', result.lastResponse?.output_text);
+  const outcome =
+    result.lastResponse === undefined
+      ? undefined
+      : outcomeOf(openaiResponsesBinding, result.lastResponse);
+  const finalText = result.lastResponse?.output_text ?? '';
 
-  // A smoke test that never calls the tool proves nothing about the tool
-  // loop — fail loudly instead of exiting 0 on a no-op run.
-  if (result.reason !== 'done' || result.toolCallsMade === 0) {
+  console.log('reason:', result.reason);
+  console.log('outcome:', outcome);
+  console.log('turns:', result.turns);
+  console.log('weather tool runs:', weatherRuns);
+  console.log('final text:', finalText);
+
+  // A smoke test that never runs the tool proves nothing about the tool loop,
+  // and 'done' alone can still mean the final answer was cut off or refused.
+  // Fail loudly unless the tool really ran and the last response completed
+  // with a non-empty answer and no refusal ('success' rules out both).
+  if (weatherRuns === 0) {
+    throw new Error(`expected get_weather to run at least once, got reason=${result.reason}`);
+  }
+  if (result.reason !== 'done' || outcome?.status !== 'success' || finalText.trim() === '') {
     throw new Error(
-      `expected the loop to finish 'done' having made at least one tool call, got reason=${result.reason} toolCallsMade=${result.toolCallsMade}`,
+      `expected a completed final answer, got reason=${result.reason} outcome=${JSON.stringify(outcome)}`,
     );
   }
 }
