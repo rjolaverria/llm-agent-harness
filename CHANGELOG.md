@@ -22,12 +22,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `extractToolCalls`. Existing bindings and result types compile unchanged.
 - `outcomeOf(binding, response)`, plus the `ModelOutcome` and
   `ModelOutcomeStatus` types, exported from the package root.
+- **`maxToolCalls` caps the tool calls a run admits.** Calls are admitted in
+  the model's order before any of them starts; a call over the budget is not
+  run and gets a non-error result saying so. Default: no limit.
+- **`toolConcurrency` caps how many tool calls of a turn run at once.** Calls
+  start in the model's order and results keep it; `1` runs them one at a
+  time. Default: no limit, as before.
+- **`result.toolCallsDispatched` and `step.toolCallsDispatched`** count the
+  tool calls whose `execute` actually ran, next to `toolCallsMade`, which
+  counts what the model requested.
 
 ### Changed
 
 - When a binding implements `classifyOutcome`, a turn runs tools only if it
   is classified `'tool_calls'`; an incomplete, refused or unknown turn is
   terminal even if `extractToolCalls` returned calls.
+- Once `signal` aborts, no queued tool call starts. Each call checks the
+  signal before `beforeToolCall`, after it and after validation; a call
+  stopped this way gets a non-error "was not run" result, so the transcript
+  keeps a result for every call. `onStep`'s `willStop` is `true` for that
+  turn.
+- `llm-agent-loop` dependency raised to `^2.1.0`.
 - `openaiBinding` no longer extracts or folds `tool_calls` from a response
   that also carries a `message.refusal`.
 
