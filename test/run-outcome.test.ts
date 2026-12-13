@@ -46,23 +46,12 @@ function countingEcho() {
 }
 
 describe('outcomeOf without classifyOutcome', () => {
-  it('derives success from isDone, even when tool calls are present', () => {
-    const response = { ...toolTurn({ id: 'c1', name: 'echo', args: {} }), done: true };
+  it.each([
+    ['a done turn', finalAnswer('x')],
+    ['a tool-call turn', toolTurn({ id: 'c1', name: 'echo', args: {} })],
+    ['a turn that is neither', { toolCalls: [], text: 'cut', done: false }],
+  ])('reports unknown for %s instead of guessing', (_label, response) => {
     expect(outcomeOf(fakeBinding, response)).toEqual({
-      status: 'success',
-      finishReason: undefined,
-    });
-  });
-
-  it('derives tool_calls when tool calls are extracted and the turn is not done', () => {
-    expect(outcomeOf(fakeBinding, toolTurn({ id: 'c1', name: 'echo', args: {} }))).toEqual({
-      status: 'tool_calls',
-      finishReason: undefined,
-    });
-  });
-
-  it('derives unknown when the turn is not done and requests no tools', () => {
-    expect(outcomeOf(fakeBinding, { toolCalls: [], text: 'cut', done: false })).toEqual({
       status: 'unknown',
       finishReason: undefined,
     });
@@ -70,7 +59,7 @@ describe('outcomeOf without classifyOutcome', () => {
 });
 
 describe('outcomeOf with classifyOutcome', () => {
-  it("returns the binding's classification instead of deriving one", () => {
+  it("returns the binding's classification", () => {
     const response = classified(finalAnswer('x'), 'refused');
     expect(outcomeOf(classifiedBinding, response)).toEqual({
       status: 'refused',
