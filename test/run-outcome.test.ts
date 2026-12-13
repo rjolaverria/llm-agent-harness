@@ -79,122 +79,85 @@ describe('outcomeOf with classifyOutcome', () => {
   });
 });
 
-describe('runAgent outcome', () => {
-  it('reports success for a normal final answer from a binding without classifyOutcome', async () => {
-    const { callModel } = scriptedModel([finalAnswer('hi')]);
-    const result = await runAgent({ binding: fakeBinding, callModel, tools: [], initialMessages });
-    expect(result.reason).toBe('done');
-    expect(result.outcome).toEqual({ status: 'success', finishReason: undefined });
-  });
-
-  it('reports unknown for a terminal turn that is neither done nor a tool call', async () => {
-    const { callModel } = scriptedModel([{ toolCalls: [], text: 'cut', done: false }]);
-    const result = await runAgent({ binding: fakeBinding, callModel, tools: [], initialMessages });
-    expect(result.reason).toBe('done');
-    expect(result.outcome).toEqual({ status: 'unknown', finishReason: undefined });
-  });
-
-  it('reports tool_calls when the run stops at max_turns', async () => {
-    const { echo } = countingEcho();
-    const { callModel } = scriptedModel([
-      toolTurn({ id: 'c1', name: 'echo', args: { text: 'a' } }),
-    ]);
-    const result = await runAgent({
-      binding: fakeBinding,
-      callModel,
-      tools: [echo],
-      initialMessages,
-      maxTurns: 1,
-    });
-    expect(result.reason).toBe('max_turns');
-    expect(result.outcome).toEqual({ status: 'tool_calls', finishReason: undefined });
-  });
-
-  it('omits outcome when no response ever arrived', async () => {
-    const result = await runAgent({
-      binding: fakeBinding,
-      callModel: () => Promise.reject(new Error('network down')),
-      tools: [],
-      initialMessages,
-      retry: () => 'stop',
-    });
-    expect(result.reason).toBe('error');
-    expect(result.lastResponse).toBeUndefined();
-    expect('outcome' in result).toBe(false);
-  });
-
+describe('runAgent and classifyOutcome', () => {
   it.each(['success', 'incomplete', 'refused', 'unknown'] as const)(
-    'does not start tools on a %s turn that still carries tool calls',
+    'runs the calls extractToolCalls returns even when classifyOutcome says %s',
     async (status) => {
       const { echo, calls } = countingEcho();
-      const terminal = classified(
-        toolTurn({ id: 'c1', name: 'echo', args: { text: 'a' } }),
-        status,
-      );
-      const { callModel, calls: modelCalls } = scriptedModel([terminal]);
+      const { callModel } = scriptedModel([
+        classified(toolTurn({ id: 'c1', name: 'echo', args: { text: 'a' } }), status),
+        classified(finalAnswer('done'), 'success'),
+      ]);
       const result = await runAgent({
         binding: classifiedBinding,
         callModel,
         tools: [echo],
         initialMessages,
       });
-      expect(calls).toEqual([]);
-      expect(modelCalls).toHaveLength(1);
+      expect(calls).toEqual(['a']);
       expect(result.reason).toBe('done');
-      expect(result.turns).toBe(1);
-      expect(result.toolCallsMade).toBe(0);
-      expect(result.outcome).toEqual({ status, finishReason: `raw_${status}` });
-      expect(result.messages).toEqual([
-        ...initialMessages,
-        { kind: 'assistant', response: terminal },
-      ]);
+      expect(result.turns).toBe(2);
+      expect(result.toolCallsMade).toBe(1);
     },
   );
 
-  it('runs tools on a tool_calls turn and reports the final turn classification', async () => {
-    const { echo, calls } = countingEcho();
+  it('never calls classifyOutcome', async () => {
+    let classifications = 0;
+    const counting: ProviderBinding<ClassifiedResponse, FakeMessage> = {
+      ...classifiedBinding,
+      classifyOutcome: (r) => {
+        classifications += 1;
+        return r.outcome;
+      },
+    };
+    const { echo } = countingEcho();
     const { callModel } = scriptedModel([
       classified(toolTurn({ id: 'c1', name: 'echo', args: { text: 'a' } }), 'tool_calls'),
       classified(finalAnswer('done'), 'success'),
     ]);
-    const result = await runAgent({
-      binding: classifiedBinding,
-      callModel,
-      tools: [echo],
-      initialMessages,
-    });
-    expect(calls).toEqual(['a']);
-    expect(result.reason).toBe('done');
-    expect(result.turns).toBe(2);
-    expect(result.outcome).toEqual({ status: 'success', finishReason: 'raw_success' });
+    await runAgent({ binding: counting, callModel, tools: [echo], initialMessages });
+    expect(classifications).toBe(0);
   });
 
-  it('still treats isDone as terminal when the binding classifies the turn as tool_calls', async () => {
-    const { echo, calls } = countingEcho();
-    const terminal = classified(
-      { ...toolTurn({ id: 'c1', name: 'echo', args: { text: 'a' } }), done: true },
-      'tool_calls',
-    );
-    const { callModel } = scriptedModel([terminal]);
+  it('leaves the result without an outcome field', async () => {
+    const { callModel } = scriptedModel([classified(finalAnswer('hi'), 'success')]);
     const result = await runAgent({
       binding: classifiedBinding,
       callModel,
-      tools: [echo],
+      tools: [],
       initialMessages,
     });
-    expect(calls).toEqual([]);
-    expect(result.reason).toBe('done');
+    expect('outcome' in result).toBe(false);
+  });
+
+  it('lets a caller classify lastResponse with outcomeOf', async () => {
+    const { callModel } = scriptedModel([classified(finalAnswer('cut'), 'incomplete')]);
+    const result = await runAgent({
+      binding: classifiedBinding,
+      callModel,
+      tools: [],
+      initialMessages,
+    });
+    expect(result.lastResponse).toBeDefined();
+    if (result.lastResponse !== undefined) {
+      expect(outcomeOf(classifiedBinding, result.lastResponse)).toEqual({
+        status: 'incomplete',
+        finishReason: 'raw_incomplete',
+      });
+    }
   });
 });
 
 describe('outcome types stay backward compatible', () => {
-  it('types result.outcome as an optional ModelOutcome', () => {
-    expectTypeOf<RunAgentResult<FakeResponse, FakeMessage>['outcome']>().toEqualTypeOf<
-      ModelOutcome | undefined
-    >();
+  it('adds no outcome field to RunAgentResult', () => {
+    expectTypeOf<RunAgentResult<FakeResponse, FakeMessage>>().not.toHaveProperty('outcome');
   });
 
-  it('still accepts a result object built without outcome', () => {
+  it('types outcomeOf as returning a ModelOutcome', () => {
+    expectTypeOf(outcomeOf(fakeBinding, finalAnswer('x'))).toEqualTypeOf<ModelOutcome>();
+  });
+
+  it('still accepts a result object built as before', () => {
     const legacy: RunAgentResult<FakeResponse, FakeMessage> = {
       messages: [],
       lastResponse: undefined,
