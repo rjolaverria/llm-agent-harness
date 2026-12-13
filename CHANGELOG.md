@@ -32,7 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   What to do next is up to the caller. Default: no limit.
 - **`toolConcurrency` caps how many tool calls of a turn run at once.** Calls
   start in the model's order and results keep it; `1` runs them one at a
-  time. Default: no limit, as before.
+  time. With a limit, a throwing `beforeToolCall` or validator stops further
+  calls from starting and the run rejects once the running ones settle.
+  Default: no limit, which starts every call at once and rejects at the
+  first throw, as before.
 - **`result.toolCallsDispatched` and `step.toolCallsDispatched`** count the
   tool calls whose `execute` actually ran, next to `toolCallsMade`, which
   counts what the model requested.

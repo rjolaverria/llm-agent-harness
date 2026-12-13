@@ -571,7 +571,11 @@ is used up.`, with `isError: false`, so every call in the transcript still
 - **`toolConcurrency`** caps how many calls of one turn are in flight at once.
   Calls start in the model's order, and each one holds its slot through
   `beforeToolCall`, validation and `execute`. `1` runs them one after another.
-  The results always come back in the model's order.
+  The results always come back in the model's order. If a `beforeToolCall`
+  hook or a validator throws, the default (no limit) rejects the run at once,
+  as before, without waiting for the turn's other calls. With a limit, no
+  further call starts, the calls already running settle, and then the run
+  rejects with the first error.
 
 **Cancellation.** Once `signal` aborts, no queued call starts. Each call
 checks the signal before `beforeToolCall`, after it, and again after
