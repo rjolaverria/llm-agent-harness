@@ -140,6 +140,11 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
+/** A binding may return one message or several; history always gets a flat list. */
+function asArray<T>(value: T | T[]): T[] {
+  return Array.isArray(value) ? value : [value];
+}
+
 function assertLimit(name: string, value: number, min: number): void {
   if (value !== Infinity && !(Number.isInteger(value) && value >= min)) {
     throw new Error(`runAgent: ${name} must be an integer >= ${min} or Infinity`);
@@ -326,11 +331,10 @@ export async function runAgent<TResponse, TMessage>(
       const toolErrors = ctx.toolErrors + toolResults.filter((r) => r.isError).length;
       const capExceeded = toolErrors > maxToolErrors;
 
-      const folded = binding.toToolResultMessage(toolResults);
       const messages = [
         ...ctx.messages,
-        binding.toAssistantMessage(response),
-        ...(Array.isArray(folded) ? folded : [folded]),
+        ...asArray(binding.toAssistantMessage(response)),
+        ...asArray(binding.toToolResultMessage(toolResults)),
       ];
 
       if (onStep) {
@@ -367,7 +371,7 @@ export async function runAgent<TResponse, TMessage>(
       // The loop does not run updateContext for the terminal response; fold it
       // here so result.messages is always the complete transcript.
       const response = loopResult.lastResponse as TResponse;
-      messages = [...ctx.messages, binding.toAssistantMessage(response)];
+      messages = [...ctx.messages, ...asArray(binding.toAssistantMessage(response))];
       if (onStep) {
         await onStep({
           turn: loopResult.iterations,

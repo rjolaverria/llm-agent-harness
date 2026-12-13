@@ -49,7 +49,12 @@ export interface ModelOutcome {
 export interface ProviderBinding<TResponse, TMessage> {
   extractToolCalls(response: TResponse): ToolCallRequest[];
   isDone(response: TResponse): boolean;
-  toAssistantMessage(response: TResponse): TMessage;
+  /**
+   * Fold the response into history as the assistant turn. Return an array
+   * when the provider's history holds one entry per output item (the OpenAI
+   * Responses API, for example); entries are appended in order.
+   */
+  toAssistantMessage(response: TResponse): TMessage | TMessage[];
   toToolResultMessage(results: ToolResultItem[]): TMessage | TMessage[];
   /**
    * Optional. Classify how a response finished. When present, a turn runs

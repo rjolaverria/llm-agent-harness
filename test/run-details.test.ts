@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { runAgent, type AgentStep } from '../src/run.js';
 import { tool } from '../src/tool.js';
-import type { ToolContext } from '../src/types.js';
+import type { ProviderBinding, ToolContext } from '../src/types.js';
 import {
   fakeBinding,
   finalAnswer,
@@ -126,5 +126,42 @@ describe('runAgent details', () => {
     });
     expect(result.reason).toBe('max_tool_errors');
     expect(steps.map((s) => s.willStop)).toEqual([true]);
+  });
+});
+
+describe('bindings that fold a response into several messages', () => {
+  const splitBinding: ProviderBinding<FakeResponse, FakeMessage> = {
+    ...fakeBinding,
+    toAssistantMessage: (r) => [
+      { kind: 'user', text: `before ${r.text}` },
+      { kind: 'assistant', response: r },
+    ],
+  };
+
+  it('appends every message, in order, on tool turns and on the final turn', async () => {
+    const { def } = recordingTool('probe');
+    const first = toolTurn({ id: 'c1', name: 'probe', args: {} });
+    const last = finalAnswer('done');
+    const { callModel, calls } = scriptedModel([first, last]);
+    const result = await runAgent({
+      binding: splitBinding,
+      callModel,
+      tools: [def],
+      initialMessages,
+    });
+    expect(calls[1]).toEqual([
+      ...initialMessages,
+      { kind: 'user', text: 'before ' },
+      { kind: 'assistant', response: first },
+      {
+        kind: 'tool_results',
+        results: [{ toolCallId: 'c1', toolName: 'probe', result: 'ok', isError: false }],
+      },
+    ]);
+    expect(result.messages).toEqual([
+      ...calls[1]!,
+      { kind: 'user', text: 'before done' },
+      { kind: 'assistant', response: last },
+    ]);
   });
 });

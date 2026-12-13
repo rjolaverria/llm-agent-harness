@@ -31,6 +31,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`result.toolCallsDispatched` and `step.toolCallsDispatched`** count the
   tool calls whose `execute` actually ran, next to `toolCallsMade`, which
   counts what the model requested.
+- **`llm-agent-harness/openai-responses`: a native OpenAI Responses API
+  binding.** `openaiResponsesBinding` keeps the transcript as Responses input
+  items: each response's output items (reasoning, messages, function calls)
+  are replayed in order, results go back as `function_call_output` items
+  matched by `call_id`, and `classifyOutcome` reads `status` and
+  `incomplete_details.reason`. `toOpenAIResponsesTools` maps tools to
+  Responses function tools. The Chat Completions binding is unchanged. A live
+  example is in `examples/openai-responses.ts`.
 
 ### Changed
 
@@ -45,6 +53,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `llm-agent-loop` dependency raised to `^2.1.0`.
 - `openaiBinding` no longer extracts or folds `tool_calls` from a response
   that also carries a `message.refusal`.
+- `ProviderBinding.toAssistantMessage` may return an array of messages,
+  appended in order, like `toToolResultMessage` already could. Bindings that
+  return one message compile and behave as before; code that calls a shipped
+  binding's `toAssistantMessage` directly now sees `TMessage | TMessage[]`.
 
 ## [0.1.1] - 2026-08-05
 

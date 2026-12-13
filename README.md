@@ -117,8 +117,8 @@ interface ProviderBinding<TResponse, TMessage> {
   /** Model finished with a plain answer — no more tool calls this turn. */
   isDone(response: TResponse): boolean;
 
-  /** Fold this response into history as the assistant turn. */
-  toAssistantMessage(response: TResponse): TMessage;
+  /** Fold this response into history as the assistant turn (one message or several, in order). */
+  toAssistantMessage(response: TResponse): TMessage | TMessage[];
 
   /** Format executed-tool results for the next request. */
   toToolResultMessage(results: ToolResultItem[]): TMessage | TMessage[];
@@ -255,17 +255,18 @@ mapping `{ name, description, jsonSchema }` to Anthropic's `Tool[]` wire
 format, for you to pass to your own `client.messages.create({ tools: ... })`
 call. Every shipped binding exports one.
 
-### The three shipped bindings, side by side
+### The shipped bindings, side by side
 
 The four `ProviderBinding` functions exist because these three things differ
-per provider. Once you've read one binding, the others are the same shape
+per provider API. Once you've read one binding, the others are the same shape
 with different plumbing:
 
-|                               | Where tool calls live                                   | How "done" is signaled                                                                                                             | How results go back                                                                                       |
-| ----------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| **Anthropic**                 | `tool_use` blocks in `response.content`                 | `stop_reason === 'end_turn'`                                                                                                       | one `user` message with `tool_result` content blocks (one per call, keyed by `tool_use_id`)               |
-| **OpenAI** (Chat Completions) | `message.tool_calls`, arguments as a JSON _string_      | `finish_reason === 'stop'`                                                                                                         | one `role: 'tool'` message per call, keyed by `tool_call_id`                                              |
-| **Gemini**                    | `functionCall` parts in the candidate's `content.parts` | _absence_ of `functionCall` parts (Gemini reports `finishReason: STOP` even on tool-call turns, so that field alone is unreliable) | one `user` message with `functionResponse` parts, each wrapping the result as `{ result }` or `{ error }` |
+|                               | Where tool calls live                                                    | How "done" is signaled                                                                                                             | How results go back                                                                                       |
+| ----------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| **Anthropic**                 | `tool_use` blocks in `response.content`                                  | `stop_reason === 'end_turn'`                                                                                                       | one `user` message with `tool_result` content blocks (one per call, keyed by `tool_use_id`)               |
+| **OpenAI** (Chat Completions) | `message.tool_calls`, arguments as a JSON _string_                       | `finish_reason === 'stop'`                                                                                                         | one `role: 'tool'` message per call, keyed by `tool_call_id`                                              |
+| **OpenAI** (Responses)        | `function_call` items in `response.output`, arguments as a JSON _string_ | `status === 'completed'` with no `function_call` items                                                                             | one `function_call_output` item per call, keyed by `call_id`                                              |
+| **Gemini**                    | `functionCall` parts in the candidate's `content.parts`                  | _absence_ of `functionCall` parts (Gemini reports `finishReason: STOP` even on tool-call turns, so that field alone is unreliable) | one `user` message with `functionResponse` parts, each wrapping the result as `{ result }` or `{ error }` |
 
 Every shipped binding's `extractToolCalls` is gated on its provider's own
 "this is a well-formed tool-call turn" signal (`stop_reason === 'tool_use'`
@@ -286,6 +287,14 @@ writing your own binding:
   into history — the same ones `extractToolCalls`/execution act on — so a
   mixed function-and-custom-tool response never echoes a custom tool_call_id
   that would go unanswered on the next request.
+- **The Responses API has no single assistant message.** A response is a
+  list of output items (reasoning, messages, function calls), so
+  `openaiResponsesBinding.toAssistantMessage` returns an array: every output
+  item, natively and in order, which the harness appends to the transcript
+  one by one. Results go back by `call_id` (not the item's own `id`). On any
+  finish other than a completed tool-call turn, `function_call` items are
+  dropped from the replay, and custom-tool calls are always dropped, so no
+  call is left without a `function_call_output`.
 - **Gemini's tool-call `id` is optional.** When Gemini omits
   `functionCall.id`, `geminiBinding` synthesizes a `name-index` id per call
   and echoes it back in the matching `functionResponse.id`. This is accepted
@@ -295,8 +304,8 @@ writing your own binding:
 
 ### Shipped bindings are sugar — the interface is the product
 
-None of this is special. `anthropicBinding`, `openaiBinding`, and
-`geminiBinding` are reference implementations, not a walled garden. If your
+None of this is special. `anthropicBinding`, `openaiBinding`,
+`openaiResponsesBinding` and `geminiBinding` are reference implementations, not a walled garden. If your
 provider isn't one of the three, or you'd rather not add a type-only peer
 dependency, or you disagree with a detail of how one of them formats
 messages: **copy the ~100 lines and own them.** The `ProviderBinding`
@@ -413,6 +422,14 @@ How the shipped bindings map provider values:
 | `'incomplete'` | `max_tokens`, `model_context_window_exceeded`, `pause_turn` | `length`                                               | `MAX_TOKENS`                                                                                                                                                                                      |
 | `'refused'`    | `refusal`                                                   | `content_filter`, or any finish with `message.refusal` | `SAFETY`, `RECITATION`, `BLOCKLIST`, `PROHIBITED_CONTENT`, `SPII`, `IMAGE_SAFETY`, `IMAGE_PROHIBITED_CONTENT`, `IMAGE_RECITATION`; a blocked prompt (`promptFeedback.blockReason`, no candidates) |
 | `'unknown'`    | anything else                                               | anything else (e.g. `function_call`), or no choice     | anything else (e.g. `MALFORMED_FUNCTION_CALL`, `OTHER`)                                                                                                                                           |
+
+The Responses binding reads `status` and `incomplete_details.reason`
+instead: `completed` is `'success'`, or `'tool_calls'` when the output has
+`function_call` items, or `'refused'` when an output message has a `refusal`
+part; `incomplete` with `max_output_tokens` (or no reason) is `'incomplete'`;
+`incomplete` with `content_filter` is `'refused'`; anything else (`failed`,
+`cancelled`, `in_progress`, `queued`) is `'unknown'`. `finishReason` is the
+incomplete reason when there is one, otherwise `status`.
 
 **Incomplete turns never start tools.** When a binding implements
 `classifyOutcome`, a turn runs tools only if its status is `'tool_calls'`.
@@ -592,25 +609,60 @@ pull the other providers' types into your build:
 ```ts
 import { anthropicBinding, toAnthropicTools } from 'llm-agent-harness/anthropic';
 import { openaiBinding, toOpenAITools } from 'llm-agent-harness/openai';
+import { openaiResponsesBinding, toOpenAIResponsesTools } from 'llm-agent-harness/openai-responses';
 import { geminiBinding, toGeminiTools } from 'llm-agent-harness/gemini';
 ```
 
-| Subpath                       | Binding                            | Tools helper              | Peer dependency     |
-| ----------------------------- | ---------------------------------- | ------------------------- | ------------------- |
-| `llm-agent-harness/anthropic` | `anthropicBinding`                 | `toAnthropicTools(tools)` | `@anthropic-ai/sdk` |
-| `llm-agent-harness/openai`    | `openaiBinding` (Chat Completions) | `toOpenAITools(tools)`    | `openai`            |
-| `llm-agent-harness/gemini`    | `geminiBinding`                    | `toGeminiTools(tools)`    | `@google/genai`     |
+| Subpath                              | Binding                                  | Tools helper                    | Peer dependency                             |
+| ------------------------------------ | ---------------------------------------- | ------------------------------- | ------------------------------------------- |
+| `llm-agent-harness/anthropic`        | `anthropicBinding`                       | `toAnthropicTools(tools)`       | `@anthropic-ai/sdk`                         |
+| `llm-agent-harness/openai`           | `openaiBinding` (Chat Completions)       | `toOpenAITools(tools)`          | `openai`                                    |
+| `llm-agent-harness/openai-responses` | `openaiResponsesBinding` (Responses API) | `toOpenAIResponsesTools(tools)` | `openai` (a version with the Responses API) |
+| `llm-agent-harness/gemini`           | `geminiBinding`                          | `toGeminiTools(tools)`          | `@google/genai`                             |
 
 The corresponding provider SDK is a **type-only, optional** peer dependency:
 `llm-agent-harness` never imports it at runtime (`import type` only), so
 these subpaths add zero runtime weight beyond the types. You need the SDK
 installed as a real dependency in your own app regardless, since you're the
 one calling `client.messages.create` / `client.chat.completions.create` /
-`client.models.generateContent`.
+`client.responses.create` / `client.models.generateContent`.
 
 Each `toXTools(tools)` helper maps your `tool()` definitions' `{ name,
 description, jsonSchema }` to that provider's wire format for the `tools`
-field of your own request — nothing more.
+field of your own request — nothing more. `toOpenAIResponsesTools` sets
+`strict: false`, because strict mode only accepts schemas in OpenAI's strict
+subset; turn it on yourself if your schemas qualify.
+
+### OpenAI: Chat Completions or Responses
+
+Both OpenAI bindings stay supported; pick the one that matches the API you
+call. `openaiResponsesBinding` keeps the transcript as native Responses input
+items, so reasoning items, messages and function calls go back to the API
+exactly as they came out, with no flattening into Chat Completions messages:
+
+```ts
+import { openaiResponsesBinding, toOpenAIResponsesTools } from 'llm-agent-harness/openai-responses';
+
+const result = await runAgent({
+  binding: openaiResponsesBinding,
+  callModel: (input) =>
+    client.responses.create({
+      model: 'gpt-5-mini',
+      tools: toOpenAIResponsesTools(tools),
+      input,
+      store: false,
+      include: ['reasoning.encrypted_content'],
+    }),
+  tools,
+  initialMessages: [{ role: 'user', content: 'What is the weather in San Francisco?' }],
+});
+```
+
+The binding replays reasoning items between turns. With `store: false`, the
+API can't look them up by id, so ask for `reasoning.encrypted_content` as
+above, or leave `store` on. `callModel` sends the full transcript as `input`
+each turn rather than chaining with `previous_response_id`; that request is
+yours, so you can change it.
 
 ## Recipe: structured output
 

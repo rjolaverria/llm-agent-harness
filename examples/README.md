@@ -29,6 +29,9 @@ npx tsx examples/anthropic.ts
 # OpenAI — requires OPENAI_API_KEY
 npx tsx examples/openai.ts
 
+# OpenAI Responses API — requires OPENAI_API_KEY
+npx tsx examples/openai-responses.ts
+
 # Gemini — requires GEMINI_API_KEY (or GOOGLE_API_KEY)
 npx tsx examples/gemini.ts
 ```

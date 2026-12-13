@@ -18,6 +18,10 @@
       "types": "./dist/openai.d.ts",
       "import": "./dist/openai.js"
     },
+    "./openai-responses": {
+      "types": "./dist/openai-responses.d.ts",
+      "import": "./dist/openai-responses.js"
+    },
     "./gemini": {
       "types": "./dist/gemini.d.ts",
       "import": "./dist/gemini.js"

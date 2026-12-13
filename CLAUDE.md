@@ -19,7 +19,7 @@ Positioning: "Keep your provider SDK. Keep your messages. Keep your architecture
 
 - **Zero runtime dependencies except `llm-agent-loop`.** Provider SDKs are type-only optional peer dependencies; `@standard-schema/spec` is types-only. Never add a runtime dependency without explicit discussion.
 - **Provider-native types end to end.** No normalized message shape, no wrapper types, ever. The core is generic over `TResponse`/`TMessage`; inference is single-sourced from the `ProviderBinding`.
-- **The `ProviderBinding` interface is the product; shipped bindings are sugar.** Bindings (`src/anthropic.ts`, `src/openai.ts`, `src/gemini.ts`) are reference implementations exposed as subpath exports. Keep each small (~100–150 lines) and copyable — their source doubles as documentation. Docs teach building a binding first, shipped bindings second.
+- **The `ProviderBinding` interface is the product; shipped bindings are sugar.** Bindings (`src/anthropic.ts`, `src/openai.ts`, `src/openai-responses.ts`, `src/gemini.ts`) are reference implementations exposed as subpath exports. Keep each small (~100–150 lines) and copyable — their source doubles as documentation. Docs teach building a binding first, shipped bindings second.
 - **The harness never performs network calls.** `callModel` belongs to the application.
 - **Model-visible error feedback.** Invalid tool args, unknown tools, and thrown `execute` functions become `isError` tool results the model can react to — they never throw. Programming errors always throw.
 - **Exactly two hooks** (`onStep`, `beforeToolCall`). New hooks need a reason the caller can't achieve through `callModel` ownership.
@@ -52,6 +52,7 @@ src/
   run.ts         # generic tool loop, driving agentLoop underneath
   anthropic.ts   # subpath export: llm-agent-harness/anthropic
   openai.ts      # subpath export: llm-agent-harness/openai (Chat Completions)
+  openai-responses.ts # subpath export: llm-agent-harness/openai-responses (Responses API)
   gemini.ts      # subpath export: llm-agent-harness/gemini
 ```
 
