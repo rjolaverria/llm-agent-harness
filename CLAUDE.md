@@ -32,6 +32,7 @@ npm run build         # compile with tsc into dist/
 npm test              # vitest run (once)
 npm run test:watch    # vitest watch mode
 npm run coverage      # vitest with coverage
+npm run test:mutation # Stryker mutation testing (opt-in, slow, not run in CI)
 npm run typecheck     # tsc --noEmit
 npm run lint          # ESLint
 npm run format        # Prettier write

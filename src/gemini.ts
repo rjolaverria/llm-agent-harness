@@ -6,8 +6,8 @@ import type { ProviderBinding, ToolResultItem } from './types.js';
 import type { AnyToolDefinition } from './tool.js';
 
 function functionCallParts(response: GenerateContentResponse) {
-  const parts = response.candidates?.[0]?.content?.parts ?? [];
-  return parts.filter((part) => part.functionCall !== undefined);
+  const parts = response.candidates?.[0]?.content?.parts;
+  return parts?.filter((part) => part.functionCall !== undefined) ?? [];
 }
 
 export const geminiBinding: ProviderBinding<GenerateContentResponse, Content> = {
@@ -42,13 +42,14 @@ export const geminiBinding: ProviderBinding<GenerateContentResponse, Content> = 
   },
 
   toAssistantMessage(response) {
-    const content = response.candidates?.[0]?.content;
-    if (content === undefined) {
+    const candidate = response.candidates?.[0];
+    if (candidate?.content === undefined) {
       // No candidate content at all. Gemini rejects a model turn with zero
       // parts on replay, so fall back to a single non-empty text part
       // instead of an empty parts array.
       return { role: 'model', parts: [{ text: '[response truncated]' }] };
     }
+    const content = candidate.content;
 
     // Only a finishReason of 'STOP' means every functionCall part in this
     // response was actually extracted and executed (see extractToolCalls
@@ -57,7 +58,7 @@ export const geminiBinding: ProviderBinding<GenerateContentResponse, Content> = 
     // keeping text/other parts. If nothing survives the filter (the turn's
     // only content was functionCall parts), fall back to the same
     // non-empty-parts placeholder as the missing-candidate case above.
-    const finishReason: string | undefined = response.candidates?.[0]?.finishReason;
+    const finishReason: string | undefined = candidate.finishReason;
     if (finishReason === 'STOP') {
       // A STOP turn should carry real content, but a candidate with `parts`
       // omitted or empty is still possible and would fold a zero-part model
