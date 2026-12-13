@@ -23,9 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `runAgent` never calls it, and `extractToolCalls` still alone decides which
   calls run. Bindings without it get an outcome derived from `isDone` and
   `extractToolCalls`. Existing bindings compile unchanged.
-- **`maxToolCalls` caps the tool calls a run admits.** Calls are admitted in
-  the model's order before any of them starts; a call over the budget is not
-  run and gets a non-error result saying so. Default: no limit.
+- **`maxToolRequests` caps the tool requests a run admits.** It is an
+  admissions budget: each requested call takes a slot before
+  `beforeToolCall` and argument validation, so a blocked or invalid request
+  uses budget even though its `execute` never starts. Requests are admitted
+  in the model's order before any call starts; one over the budget is not run
+  and gets a non-error result saying so, which keeps the transcript valid.
+  What to do next is up to the caller. Default: no limit.
 - **`toolConcurrency` caps how many tool calls of a turn run at once.** Calls
   start in the model's order and results keep it; `1` runs them one at a
   time. Default: no limit, as before.

@@ -24,15 +24,17 @@ export interface RunAgentOptions<TResponse, TMessage> {
   /** Tolerated error tool results per run; one more stops with 'max_tool_errors'. Default 5. */
   maxToolErrors?: number;
   /**
-   * Maximum tool calls the whole run admits. Calls are admitted in the order
-   * the model listed them, before any of them starts. An admitted call uses
-   * its slot even if `beforeToolCall` blocks it, the tool is unknown, its
-   * arguments are invalid or it throws. A call over the budget is not run at
-   * all (no `beforeToolCall`, no validation, no `execute`) and gets a non-error
-   * result telling the model so. The run keeps going, so the model can answer
-   * without tools. Default: no limit.
+   * Maximum tool requests the whole run admits: an admissions budget, not a
+   * count of `execute` calls (see `toolCallsDispatched` for those). Requests
+   * are admitted in the order the model listed them, before any call starts,
+   * and an admitted request uses its slot even if `beforeToolCall` blocks it,
+   * the tool is unknown, its arguments are invalid or it throws. A request over
+   * the budget is not run at all (no `beforeToolCall`, no validation, no
+   * `execute`) and gets a non-error result telling the model so, which keeps
+   * the transcript valid. The harness neither retries nor recovers; the next
+   * step is the model's and yours. Default: no limit.
    */
-  maxToolCalls?: number;
+  maxToolRequests?: number;
   /**
    * Maximum tool calls in flight at once within one turn. Calls start in the
    * order the model listed them; `1` runs them one at a time. Results always
@@ -72,7 +74,7 @@ export interface RunAgentResult<TResponse, TMessage> {
   turns: number;
   /**
    * Tool calls the model requested in turns that ran tools, including calls
-   * that were blocked, failed, or not run because of `maxToolCalls` or
+   * that were blocked, failed, or not run because of `maxToolRequests` or
    * cancellation.
    */
   toolCallsMade: number;
@@ -86,7 +88,7 @@ interface RunContext<TMessage> {
   turn: number;
   toolErrors: number;
   toolCallsMade: number;
-  toolCallsAdmitted: number;
+  toolRequestsAdmitted: number;
   toolCallsDispatched: number;
   capExceeded: boolean;
 }
@@ -182,7 +184,7 @@ export async function runAgent<TResponse, TMessage>(
     initialMessages,
     maxTurns = 10,
     maxToolErrors = 5,
-    maxToolCalls = Infinity,
+    maxToolRequests = Infinity,
     toolConcurrency = Infinity,
     signal,
     retry,
@@ -194,7 +196,7 @@ export async function runAgent<TResponse, TMessage>(
   if (toolsByName.size !== tools.length) {
     throw new Error('runAgent: duplicate tool name in tools array');
   }
-  assertLimit('maxToolCalls', maxToolCalls, 0);
+  assertLimit('maxToolRequests', maxToolRequests, 0);
   assertLimit('toolConcurrency', toolConcurrency, 1);
 
   // A function, not an inline check, so TypeScript doesn't narrow `aborted`
@@ -263,7 +265,7 @@ export async function runAgent<TResponse, TMessage>(
       item: {
         toolCallId: call.toolCallId,
         toolName: call.toolName,
-        result: `Tool "${call.toolName}" was not run: this run's budget of ${String(maxToolCalls)} tool calls is used up.`,
+        result: `Tool "${call.toolName}" was not run: this run's budget of ${String(maxToolRequests)} tool requests is used up.`,
         isError: false,
       },
       dispatched: false,
@@ -275,7 +277,7 @@ export async function runAgent<TResponse, TMessage>(
       turn: 0,
       toolErrors: 0,
       toolCallsMade: 0,
-      toolCallsAdmitted: 0,
+      toolRequestsAdmitted: 0,
       toolCallsDispatched: 0,
       capExceeded: false,
     },
@@ -302,7 +304,7 @@ export async function runAgent<TResponse, TMessage>(
       // never depends on how fast earlier calls run.
       const admitted = Math.max(
         0,
-        Math.min(toolCalls.length, maxToolCalls - ctx.toolCallsAdmitted),
+        Math.min(toolCalls.length, maxToolRequests - ctx.toolRequestsAdmitted),
       );
       const settled = await mapWithConcurrency(
         toolCalls.map((call, index) => ({ call, index })),
@@ -337,7 +339,7 @@ export async function runAgent<TResponse, TMessage>(
         turn,
         toolErrors,
         toolCallsMade: ctx.toolCallsMade + toolCalls.length,
-        toolCallsAdmitted: ctx.toolCallsAdmitted + admitted,
+        toolRequestsAdmitted: ctx.toolRequestsAdmitted + admitted,
         toolCallsDispatched: ctx.toolCallsDispatched + toolCallsDispatched,
         capExceeded,
       };

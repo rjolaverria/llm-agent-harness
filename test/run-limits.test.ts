@@ -83,10 +83,10 @@ function countingTool(name: string) {
 }
 
 const budgetText = (name: string, max: number) =>
-  `Tool "${name}" was not run: this run's budget of ${String(max)} tool calls is used up.`;
+  `Tool "${name}" was not run: this run's budget of ${String(max)} tool requests is used up.`;
 const cancelledText = (name: string) => `Tool "${name}" was not run: the run was cancelled.`;
 
-describe('maxToolCalls', () => {
+describe('maxToolRequests', () => {
   it('starts only the calls within the budget and tells the model about the rest', async () => {
     const { def, runs } = countingTool('t');
     const { callModel, calls } = scriptedModel([
@@ -102,7 +102,7 @@ describe('maxToolCalls', () => {
       callModel,
       tools: [def],
       initialMessages,
-      maxToolCalls: 2,
+      maxToolRequests: 2,
     });
     expect(runs).toEqual(['c1', 'c2']);
     expect(resultsSeen(calls, 1)).toEqual([
@@ -128,7 +128,7 @@ describe('maxToolCalls', () => {
       callModel,
       tools: [def],
       initialMessages,
-      maxToolCalls: 3,
+      maxToolRequests: 3,
     });
     expect(runs).toEqual(['c1', 'c2', 'c3']);
     expect(resultsSeen(calls, 2).map((r) => r.result)).toEqual(['ok', budgetText('t', 3)]);
@@ -149,7 +149,7 @@ describe('maxToolCalls', () => {
       callModel,
       tools: [def],
       initialMessages,
-      maxToolCalls: 1,
+      maxToolRequests: 1,
       beforeToolCall: (call) => {
         guarded.push(call.toolCallId);
         return { block: 'no' };
@@ -172,7 +172,7 @@ describe('maxToolCalls', () => {
       callModel,
       tools: [def],
       initialMessages,
-      maxToolCalls: 0,
+      maxToolRequests: 0,
     });
     expect(resultsSeen(calls, 1)).toEqual([
       { toolCallId: 'c1', toolName: 'missing', result: budgetText('missing', 0), isError: false },
@@ -190,7 +190,7 @@ describe('maxToolCalls', () => {
       callModel,
       tools: [def],
       initialMessages,
-      maxToolCalls: 0,
+      maxToolRequests: 0,
       maxToolErrors: 0,
     });
     expect(result.reason).toBe('done');
@@ -216,24 +216,24 @@ describe('maxToolCalls', () => {
 
   it('accepts Infinity and zero', async () => {
     const { def } = countingTool('t');
-    for (const maxToolCalls of [Infinity, 0]) {
+    for (const maxToolRequests of [Infinity, 0]) {
       const { callModel } = scriptedModel([finalAnswer('done')]);
       const result = await runAgent({
         binding: fakeBinding,
         callModel,
         tools: [def],
         initialMessages,
-        maxToolCalls,
+        maxToolRequests,
       });
       expect(result.reason).toBe('done');
     }
   });
 
-  it.each([-1, 1.5, NaN])('rejects maxToolCalls %s', async (maxToolCalls) => {
+  it.each([-1, 1.5, NaN])('rejects maxToolRequests %s', async (maxToolRequests) => {
     const { callModel } = scriptedModel([finalAnswer('done')]);
     await expect(
-      runAgent({ binding: fakeBinding, callModel, tools: [], initialMessages, maxToolCalls }),
-    ).rejects.toThrow('runAgent: maxToolCalls must be an integer >= 0 or Infinity');
+      runAgent({ binding: fakeBinding, callModel, tools: [], initialMessages, maxToolRequests }),
+    ).rejects.toThrow('runAgent: maxToolRequests must be an integer >= 0 or Infinity');
   });
 });
 
@@ -339,7 +339,7 @@ describe('toolConcurrency', () => {
       callModel,
       tools: gate.defs,
       initialMessages,
-      maxToolCalls: 2,
+      maxToolRequests: 2,
       toolConcurrency: 2,
     });
     await flush();

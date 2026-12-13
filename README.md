@@ -317,7 +317,7 @@ const result = await runAgent({
   initialMessages, // TMessage[]
   maxTurns, // number, default 10
   maxToolErrors, // number, default 5
-  maxToolCalls, // number, default no limit
+  maxToolRequests, // number, default no limit
   toolConcurrency, // number, default no limit
   signal, // AbortSignal, optional
   retry, // (error, { attempt }) => 'retry' | 'stop' | 'throw', optional
@@ -334,7 +334,7 @@ const result = await runAgent({
 | `initialMessages` | `TMessage[]`                                           | —               | Required. The starting transcript, in your provider's own message format.                                                                                                                                                                                              |
 | `maxTurns`        | `number`                                               | `10`            | Maximum model turns before the run stops with `reason: 'max_turns'`.                                                                                                                                                                                                   |
 | `maxToolErrors`   | `number`                                               | `5`             | Tolerated error tool results across the whole run; one more than this stops the run with `reason: 'max_tool_errors'`. See below for what counts.                                                                                                                       |
-| `maxToolCalls`    | `number`                                               | no limit        | Tool calls the whole run admits. See [Tool budgets and concurrency](#tool-budgets-and-concurrency).                                                                                                                                                                    |
+| `maxToolRequests` | `number`                                               | no limit        | Tool requests the whole run admits, whether or not they run. See [Tool budgets and concurrency](#tool-budgets-and-concurrency).                                                                                                                                        |
 | `toolConcurrency` | `number`                                               | no limit        | Tool calls in flight at once within a turn; `1` runs them one at a time in the model's order. See [Tool budgets and concurrency](#tool-budgets-and-concurrency).                                                                                                       |
 | `signal`          | `AbortSignal`                                          | —               | Forwarded to the underlying loop. If aborted, the run resolves with `reason: 'aborted'` (never throws). It does **not** interrupt an in-flight `callModel` — forward it into your own request (e.g. `fetch`'s `signal`) if you want the network call itself cancelled. |
 | `retry`           | `(error, { attempt }) => 'retry' \| 'stop' \| 'throw'` | rejects the run | Handles `callModel` rejections (transport failures) only — this is `llm-agent-loop`'s `onError` under the hood. Return `'retry'` to call the model again, `'stop'` to end the run with `reason: 'error'`, or `'throw'` to re-raise.                                    |
@@ -527,16 +527,20 @@ counterpart (that's what `onStep` is for).
 By default every tool call the model requests in a turn starts at once, with
 no cap on the run. Two options bound that before anything is dispatched:
 
-- **`maxToolCalls`** caps the tool calls the whole run admits. At the start
-  of each tool turn the harness admits calls in the order the model listed
-  them, up to what is left of the budget, before any of them starts. So the
-  same response always admits the same calls, however fast each tool is. An
-  admitted call uses its slot even if `beforeToolCall` blocks it, the tool is
-  unknown, its arguments are invalid or it throws. A call over the budget is
+- **`maxToolRequests`** caps the tool requests the whole run admits. It is
+  an admissions budget, not a count of tools that ran: at the start of each
+  tool turn the harness admits requests in the order the model listed them,
+  up to what is left of the budget, before any of them starts. So the same
+  response always admits the same requests, however fast each tool is. An
+  admitted request uses its slot even if `beforeToolCall` blocks it, the tool
+  is unknown, its arguments are invalid or it throws; `toolCallsDispatched`
+  counts only the ones whose `execute` started. A request over the budget is
   not run at all (no `beforeToolCall`, no validation, no `execute`) and gets
-  the result `Tool "<name>" was not run: this run's budget of N tool calls is
-used up.`, with `isError: false`. The run does not stop: the model sees the
-  result and can answer without tools.
+  the result `Tool "<name>" was not run: this run's budget of N tool requests
+is used up.`, with `isError: false`, so every call in the transcript still
+  has a result. The harness doesn't retry or recover: the run carries on, the
+  model sees that result on its next turn, and anything else is your call
+  (for example from `onStep`).
 - **`toolConcurrency`** caps how many calls of one turn are in flight at once.
   Calls start in the model's order, and each one holds its slot through
   `beforeToolCall`, validation and `execute`. `1` runs them one after another.
@@ -559,7 +563,7 @@ counts only the calls whose `execute` was actually invoked.
 ```ts
 const result = await runAgent({
   // ...
-  maxToolCalls: 20, // at most 20 tool calls in the whole run
+  maxToolRequests: 20, // at most 20 tool requests admitted in the whole run
   toolConcurrency: 4, // at most 4 at once
   signal: AbortSignal.timeout(60_000),
 });
@@ -571,16 +575,16 @@ None of the tool-call failure modes below throw out of `runAgent` — they all
 become a model-visible tool result so the model can see what happened (and,
 for validation and unknown-tool errors, usually self-correct):
 
-| Failure                                                          | Behavior                                                                                                                                |
-| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `callModel` rejects (transport)                                  | Routed to `retry` (the loop's `onError`); default is to reject the run.                                                                 |
-| Model sends invalid tool arguments                               | Error tool result with the Standard Schema issues, formatted readably; **counts toward `maxToolErrors`**.                               |
-| Model calls an unknown tool name                                 | Error tool result naming the available tools; **counts toward `maxToolErrors`**.                                                        |
-| Tool `execute` throws                                            | Error tool result with the thrown error's message; **counts toward `maxToolErrors`**.                                                   |
-| `beforeToolCall` returns `{ block }`                             | Non-error tool result (the block string); **does not count** toward `maxToolErrors` — blocks are intentional, not failures.             |
-| `signal` aborts                                                  | The run resolves with `reason: 'aborted'` (never throws); forward the signal into `callModel` yourself to cut off an in-flight request. |
-| A call over `maxToolCalls`, or still queued when `signal` aborts | Non-error tool result saying the tool was not run; **does not count** toward `maxToolErrors`.                                           |
-| Binding or harness programming error (e.g. duplicate tool names) | Rejects immediately. Never swallowed.                                                                                                   |
+| Failure                                                             | Behavior                                                                                                                                |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `callModel` rejects (transport)                                     | Routed to `retry` (the loop's `onError`); default is to reject the run.                                                                 |
+| Model sends invalid tool arguments                                  | Error tool result with the Standard Schema issues, formatted readably; **counts toward `maxToolErrors`**.                               |
+| Model calls an unknown tool name                                    | Error tool result naming the available tools; **counts toward `maxToolErrors`**.                                                        |
+| Tool `execute` throws                                               | Error tool result with the thrown error's message; **counts toward `maxToolErrors`**.                                                   |
+| `beforeToolCall` returns `{ block }`                                | Non-error tool result (the block string); **does not count** toward `maxToolErrors` — blocks are intentional, not failures.             |
+| `signal` aborts                                                     | The run resolves with `reason: 'aborted'` (never throws); forward the signal into `callModel` yourself to cut off an in-flight request. |
+| A call over `maxToolRequests`, or still queued when `signal` aborts | Non-error tool result saying the tool was not run; **does not count** toward `maxToolErrors`.                                           |
+| Binding or harness programming error (e.g. duplicate tool names)    | Rejects immediately. Never swallowed.                                                                                                   |
 
 `maxToolErrors` (default `5`) exists to stop infinite error ping-pong between
 the model and the harness: it's a per-run cap across the three counted cases
