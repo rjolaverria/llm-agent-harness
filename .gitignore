@@ -6,3 +6,5 @@ docs/
 .superpowers/
 # local review snapshots
 /.roborev/
+reports/
+.stryker-tmp/

@@ -16,5 +16,5 @@ export default tseslint.config(
   // Type-checked separately via `tsc -p tsconfig.examples.json` (README snippet
   // verification); not part of the root tsconfig's project service.
   { files: ['examples/**/*.ts'], extends: [tseslint.configs.disableTypeChecked] },
-  { ignores: ['dist/', 'coverage/', 'docs/'] },
+  { ignores: ['dist/', 'coverage/', 'docs/', 'reports/', '.stryker-tmp/'] },
 );
