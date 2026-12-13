@@ -434,6 +434,31 @@ describe('a rejecting beforeToolCall with toolConcurrency', () => {
   });
 });
 
+describe('a rejecting beforeToolCall with unlimited concurrency', () => {
+  it('rejects at once, without waiting for a sibling call that never settles', async () => {
+    const gate = gatedTools(['a', 'b']);
+    const { callModel } = scriptedModel([
+      toolTurn({ id: 'c1', name: 'a', args: {} }, { id: 'c2', name: 'b', args: {} }),
+      finalAnswer('never reached'),
+    ]);
+    const run = runAgent({
+      binding: fakeBinding,
+      callModel,
+      tools: gate.defs,
+      initialMessages,
+      beforeToolCall: async (call) => {
+        await Promise.resolve();
+        if (call.toolCallId === 'c1') {
+          throw new Error('guard broke');
+        }
+      },
+    });
+    // Tool b starts and is never released.
+    await expect(run).rejects.toThrow('guard broke');
+    expect(gate.events).toEqual(['start b']);
+  });
+});
+
 describe('cancellation during a tool batch', () => {
   it('starts no queued call after the abort and lets the running call finish', async () => {
     const controller = new AbortController();

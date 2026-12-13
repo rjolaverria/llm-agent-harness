@@ -113,8 +113,10 @@ class MaxToolErrorsStop extends Error {
 
 /**
  * Map `items` through `fn` with at most `limit` calls in flight. Calls start
- * in index order and results keep it. If a call rejects, no further call
- * starts; the calls already running settle first, then the first rejection
+ * in index order and results keep it. With no limit every call starts at once
+ * and the first rejection is rethrown as soon as it happens, without waiting
+ * for the other calls. With a limit, a rejection stops any further call from
+ * starting; the calls already running settle first, then the first rejection
  * is rethrown.
  */
 async function mapWithConcurrency<T, R>(
@@ -122,6 +124,9 @@ async function mapWithConcurrency<T, R>(
   limit: number,
   fn: (item: T) => Promise<R>,
 ): Promise<R[]> {
+  if (limit === Infinity) {
+    return Promise.all(items.map(fn));
+  }
   // Stryker disable next-line ArrayDeclaration: every slot is assigned before it is read.
   const results: R[] = [];
   let next = 0;
