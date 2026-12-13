@@ -24,15 +24,17 @@ export interface RunAgentOptions<TResponse, TMessage> {
   /** Tolerated error tool results per run; one more stops with 'max_tool_errors'. Default 5. */
   maxToolErrors?: number;
   /**
-   * Maximum tool calls the whole run admits. Calls are admitted in the order
-   * the model listed them, before any of them starts. An admitted call uses
-   * its slot even if `beforeToolCall` blocks it, the tool is unknown, its
-   * arguments are invalid or it throws. A call over the budget is not run at
-   * all (no `beforeToolCall`, no validation, no `execute`) and gets a non-error
-   * result telling the model so. The run keeps going, so the model can answer
-   * without tools. Default: no limit.
+   * Maximum tool requests the whole run admits: an admissions budget, not a
+   * count of `execute` calls (see `toolCallsDispatched` for those). Requests
+   * are admitted in the order the model listed them, before any call starts,
+   * and an admitted request uses its slot even if `beforeToolCall` blocks it,
+   * the tool is unknown, its arguments are invalid or it throws. A request over
+   * the budget is not run at all (no `beforeToolCall`, no validation, no
+   * `execute`) and gets a non-error result telling the model so, which keeps
+   * the transcript valid. The harness neither retries nor recovers; the next
+   * step is the model's and yours. Default: no limit.
    */
-  maxToolCalls?: number;
+  maxToolRequests?: number;
   /**
    * Maximum tool calls in flight at once within one turn. Calls start in the
    * order the model listed them; `1` runs them one at a time. Results always
@@ -68,19 +70,11 @@ export interface RunAgentResult<TResponse, TMessage> {
   /** Complete transcript, final assistant answer included. */
   messages: TMessage[];
   lastResponse: TResponse | undefined;
-  /**
-   * How `lastResponse` finished. Present whenever `lastResponse` is. With
-   * `reason: 'done'` it tells a normal answer (`'success'`) apart from a
-   * truncated (`'incomplete'`), refused or filtered (`'refused'`), or
-   * unrecognized (`'unknown'`) finish. Comes from `binding.classifyOutcome`
-   * when the binding has it; otherwise it is derived (see {@link outcomeOf}).
-   */
-  outcome?: ModelOutcome;
   reason: RunAgentReason;
   turns: number;
   /**
    * Tool calls the model requested in turns that ran tools, including calls
-   * that were blocked, failed, or not run because of `maxToolCalls` or
+   * that were blocked, failed, or not run because of `maxToolRequests` or
    * cancellation.
    */
   toolCallsMade: number;
@@ -94,7 +88,7 @@ interface RunContext<TMessage> {
   turn: number;
   toolErrors: number;
   toolCallsMade: number;
-  toolCallsAdmitted: number;
+  toolRequestsAdmitted: number;
   toolCallsDispatched: number;
   capExceeded: boolean;
 }
@@ -162,10 +156,12 @@ function assertLimit(name: string, value: number, min: number): void {
 }
 
 /**
- * Classify how a response finished. Uses `binding.classifyOutcome` when
- * present. Otherwise derives it: `'success'` when `isDone`, `'tool_calls'`
- * when tool calls were extracted, and `'unknown'` for anything else, with no
- * `finishReason`.
+ * Classify how a response finished, for reporting. `runAgent` never calls it:
+ * pass it `result.lastResponse` (or a step's response) when you want to tell
+ * a normal answer from a truncated or refused one. Uses
+ * `binding.classifyOutcome` when present. Otherwise derives it: `'success'`
+ * when `isDone`, `'tool_calls'` when tool calls were extracted, and
+ * `'unknown'` for anything else, with no `finishReason`.
  */
 export function outcomeOf<TResponse, TMessage>(
   binding: ProviderBinding<TResponse, TMessage>,
@@ -183,23 +179,6 @@ export function outcomeOf<TResponse, TMessage>(
   return { status: 'unknown', finishReason: undefined };
 }
 
-/**
- * A turn is terminal when the binding says it is done, when it requested no
- * tools, or when the binding classifies it as anything other than a normal
- * tool-call finish. Terminal turns never run tools.
- */
-function isTerminal<TResponse, TMessage>(
-  binding: ProviderBinding<TResponse, TMessage>,
-  response: TResponse,
-): boolean {
-  return (
-    binding.isDone(response) ||
-    binding.extractToolCalls(response).length === 0 ||
-    (binding.classifyOutcome !== undefined &&
-      binding.classifyOutcome(response).status !== 'tool_calls')
-  );
-}
-
 export async function runAgent<TResponse, TMessage>(
   options: RunAgentOptions<TResponse, TMessage>,
 ): Promise<RunAgentResult<TResponse, TMessage>> {
@@ -210,7 +189,7 @@ export async function runAgent<TResponse, TMessage>(
     initialMessages,
     maxTurns = 10,
     maxToolErrors = 5,
-    maxToolCalls = Infinity,
+    maxToolRequests = Infinity,
     toolConcurrency = Infinity,
     signal,
     retry,
@@ -222,7 +201,7 @@ export async function runAgent<TResponse, TMessage>(
   if (toolsByName.size !== tools.length) {
     throw new Error('runAgent: duplicate tool name in tools array');
   }
-  assertLimit('maxToolCalls', maxToolCalls, 0);
+  assertLimit('maxToolRequests', maxToolRequests, 0);
   assertLimit('toolConcurrency', toolConcurrency, 1);
 
   // A function, not an inline check, so TypeScript doesn't narrow `aborted`
@@ -291,7 +270,7 @@ export async function runAgent<TResponse, TMessage>(
       item: {
         toolCallId: call.toolCallId,
         toolName: call.toolName,
-        result: `Tool "${call.toolName}" was not run: this run's budget of ${String(maxToolCalls)} tool calls is used up.`,
+        result: `Tool "${call.toolName}" was not run: this run's budget of ${String(maxToolRequests)} tool requests is used up.`,
         isError: false,
       },
       dispatched: false,
@@ -303,7 +282,7 @@ export async function runAgent<TResponse, TMessage>(
       turn: 0,
       toolErrors: 0,
       toolCallsMade: 0,
-      toolCallsAdmitted: 0,
+      toolRequestsAdmitted: 0,
       toolCallsDispatched: 0,
       capExceeded: false,
     },
@@ -315,7 +294,8 @@ export async function runAgent<TResponse, TMessage>(
       }
       return callModel(ctx.messages);
     },
-    stopCondition: (response) => isTerminal(binding, response),
+    stopCondition: (response) =>
+      binding.isDone(response) || binding.extractToolCalls(response).length === 0,
     onError: (error, info) => {
       if (error instanceof MaxToolErrorsStop) {
         return 'stop';
@@ -329,7 +309,7 @@ export async function runAgent<TResponse, TMessage>(
       // never depends on how fast earlier calls run.
       const admitted = Math.max(
         0,
-        Math.min(toolCalls.length, maxToolCalls - ctx.toolCallsAdmitted),
+        Math.min(toolCalls.length, maxToolRequests - ctx.toolRequestsAdmitted),
       );
       const settled = await mapWithConcurrency(
         toolCalls.map((call, index) => ({ call, index })),
@@ -363,7 +343,7 @@ export async function runAgent<TResponse, TMessage>(
         turn,
         toolErrors,
         toolCallsMade: ctx.toolCallsMade + toolCalls.length,
-        toolCallsAdmitted: ctx.toolCallsAdmitted + admitted,
+        toolRequestsAdmitted: ctx.toolRequestsAdmitted + admitted,
         toolCallsDispatched: ctx.toolCallsDispatched + toolCallsDispatched,
         capExceeded,
       };
@@ -416,9 +396,6 @@ export async function runAgent<TResponse, TMessage>(
   return {
     messages,
     lastResponse: loopResult.lastResponse,
-    ...(loopResult.lastResponse !== undefined
-      ? { outcome: outcomeOf(binding, loopResult.lastResponse) }
-      : {}),
     reason,
     turns,
     toolCallsMade: ctx.toolCallsMade,

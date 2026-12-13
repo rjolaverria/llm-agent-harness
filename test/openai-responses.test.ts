@@ -2,7 +2,7 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 import type OpenAI from 'openai';
 import { z } from 'zod';
 import { openaiResponsesBinding, toOpenAIResponsesTools } from '../src/openai-responses.js';
-import { runAgent } from '../src/run.js';
+import { outcomeOf, runAgent } from '../src/run.js';
 import { tool } from '../src/tool.js';
 
 type Response = OpenAI.Responses.Response;
@@ -253,7 +253,11 @@ describe('openaiResponsesBinding with runAgent', () => {
       initialMessages: [{ role: 'user', content: 'Weather in SF and NYC?' }],
     });
     expect(result.reason).toBe('done');
-    expect(result.outcome).toEqual({ status: 'success', finishReason: 'completed' });
+    expect(result.lastResponse).toBe(finalAnswer);
+    expect(outcomeOf(openaiResponsesBinding, finalAnswer)).toEqual({
+      status: 'success',
+      finishReason: 'completed',
+    });
     expect(seen[1]).toEqual([
       { role: 'user', content: 'Weather in SF and NYC?' },
       reasoning,
@@ -282,7 +286,10 @@ describe('openaiResponsesBinding with runAgent', () => {
     });
     expect(ran).toBe(0);
     expect(result.reason).toBe('done');
-    expect(result.outcome).toEqual({ status: 'incomplete', finishReason: 'max_output_tokens' });
+    expect(outcomeOf(openaiResponsesBinding, cut)).toEqual({
+      status: 'incomplete',
+      finishReason: 'max_output_tokens',
+    });
     // The reasoning item went with its cut-off call, so the history can be resumed.
     expect(result.messages).toEqual([{ role: 'user', content: 'hi' }]);
   });

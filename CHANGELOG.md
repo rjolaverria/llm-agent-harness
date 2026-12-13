@@ -9,22 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **`result.outcome` tells success apart from truncated and refused
-  answers.** `reason: 'done'` stays as it was; the new optional
-  `outcome: { status, finishReason }` says how `lastResponse` finished:
-  `'success'`, `'tool_calls'`, `'incomplete'`, `'refused'` or `'unknown'`,
-  plus the provider's raw finish value. It is present whenever `lastResponse`
-  is.
-- **Optional `ProviderBinding.classifyOutcome(response)`.** All three shipped
-  bindings implement it (Anthropic `stop_reason`, OpenAI `finish_reason` and
-  `message.refusal`, Gemini `finishReason` and `promptFeedback.blockReason`).
-  Bindings without it get an outcome derived from `isDone` and
-  `extractToolCalls`. Existing bindings and result types compile unchanged.
-- `outcomeOf(binding, response)`, plus the `ModelOutcome` and
-  `ModelOutcomeStatus` types, exported from the package root.
-- **`maxToolCalls` caps the tool calls a run admits.** Calls are admitted in
-  the model's order before any of them starts; a call over the budget is not
-  run and gets a non-error result saying so. Default: no limit.
+- **`outcomeOf(binding, response)` tells success apart from truncated and
+  refused answers.** An opt-in reporting helper: pass it
+  `result.lastResponse` and it returns `{ status, finishReason }`, with
+  `'success'`, `'tool_calls'`, `'incomplete'`, `'refused'` or `'unknown'`
+  plus the provider's raw finish value. `runAgent`'s result and control flow
+  are unchanged. Exported from the package root with the `ModelOutcome` and
+  `ModelOutcomeStatus` types.
+- **Optional `ProviderBinding.classifyOutcome(response)`**, read by
+  `outcomeOf`. All three shipped bindings implement it (Anthropic
+  `stop_reason`, OpenAI `finish_reason` and `message.refusal`, Gemini
+  `finishReason` and `promptFeedback.blockReason`). It is for reporting only:
+  `runAgent` never calls it, and `extractToolCalls` still alone decides which
+  calls run. Bindings without it get an outcome derived from `isDone` and
+  `extractToolCalls`. Existing bindings compile unchanged.
+- **`maxToolRequests` caps the tool requests a run admits.** It is an
+  admissions budget: each requested call takes a slot before
+  `beforeToolCall` and argument validation, so a blocked or invalid request
+  uses budget even though its `execute` never starts. Requests are admitted
+  in the model's order before any call starts; one over the budget is not run
+  and gets a non-error result saying so, which keeps the transcript valid.
+  What to do next is up to the caller. Default: no limit.
 - **`toolConcurrency` caps how many tool calls of a turn run at once.** Calls
   start in the model's order and results keep it; `1` runs them one at a
   time. Default: no limit, as before.
@@ -42,15 +47,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- When a binding implements `classifyOutcome`, a turn runs tools only if it
-  is classified `'tool_calls'`; an incomplete, refused or unknown turn is
-  terminal even if `extractToolCalls` returned calls.
 - Once `signal` aborts, no queued tool call starts. Each call checks the
   signal before `beforeToolCall`, after it and after validation; a call
   stopped this way gets a non-error "was not run" result, so the transcript
   keeps a result for every call. `onStep`'s `willStop` is `true` for that
   turn.
 - `llm-agent-loop` dependency raised to `^2.1.0`.
+
+### Fixed
+
 - `openaiBinding` no longer extracts or folds `tool_calls` from a response
   that also carries a `message.refusal`.
 - `ProviderBinding.toAssistantMessage` may return an array of messages,

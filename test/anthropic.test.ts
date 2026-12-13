@@ -2,7 +2,7 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { anthropicBinding, toAnthropicTools } from '../src/anthropic.js';
-import { runAgent } from '../src/run.js';
+import { outcomeOf, runAgent } from '../src/run.js';
 import { tool } from '../src/tool.js';
 
 const toolUseResponse = {
@@ -201,7 +201,7 @@ describe('anthropicBinding.classifyOutcome', () => {
     ['incomplete', maxTokensWithToolUse, 'max_tokens', 2],
     ['refused', refusalWithToolUse, 'refusal', 2],
   ] as const)(
-    'reports a %s outcome through runAgent without running tools on the terminal turn',
+    'runs no tools on a %s turn, and outcomeOf reports it from lastResponse',
     async (status, terminal, finishReason, messageCount) => {
       let executed = 0;
       const weather = tool({
@@ -222,7 +222,8 @@ describe('anthropicBinding.classifyOutcome', () => {
       });
       expect(executed).toBe(0);
       expect(result.reason).toBe('done');
-      expect(result.outcome).toEqual({ status, finishReason });
+      expect(outcomeOf(anthropicBinding, terminal)).toEqual({ status, finishReason });
+      expect(result.lastResponse).toBe(terminal);
       expect(result.messages).toHaveLength(messageCount);
     },
   );

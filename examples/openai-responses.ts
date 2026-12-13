@@ -9,7 +9,7 @@
 // Run: npx tsx examples/openai-responses.ts
 import OpenAI from 'openai';
 import { z } from 'zod';
-import { runAgent, tool } from '../src/index.js';
+import { outcomeOf, runAgent, tool } from '../src/index.js';
 import { openaiResponsesBinding, toOpenAIResponsesTools } from '../src/openai-responses.js';
 
 const weatherSchema = z.object({ location: z.string() });
@@ -41,7 +41,10 @@ async function main() {
   });
 
   console.log('reason:', result.reason);
-  console.log('outcome:', result.outcome);
+  console.log(
+    'outcome:',
+    result.lastResponse && outcomeOf(openaiResponsesBinding, result.lastResponse),
+  );
   console.log('turns:', result.turns);
   console.log('final text:', result.lastResponse?.output_text);
 
