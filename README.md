@@ -638,7 +638,10 @@ subset; turn it on yourself if your schemas qualify.
 Both OpenAI bindings stay supported; pick the one that matches the API you
 call. `openaiResponsesBinding` keeps the transcript as native Responses input
 items, so reasoning items, messages and function calls go back to the API
-exactly as they came out, with no flattening into Chat Completions messages:
+as they came out, with no flattening into Chat Completions messages. The one
+exception is a call the harness won't run (a custom-tool call, or a function
+call on a turn that stops); it is dropped, along with any reasoning item
+right before it, since the API rejects a reasoning item without its follower:
 
 ```ts
 import { openaiResponsesBinding, toOpenAIResponsesTools } from 'llm-agent-harness/openai-responses';

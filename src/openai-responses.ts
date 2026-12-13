@@ -79,12 +79,21 @@ export const openaiResponsesBinding: ProviderBinding<Response, InputItem> = {
     // function_call with no matching function_call_output. Custom-tool calls
     // are never run by the harness, so they are dropped for the same reason.
     const runsTools = classifyOutcome(response).status === 'tool_calls';
-    const items = response.output.filter(
+    const output = response.output;
+    const keep = output.map(
       (item) => item.type !== 'custom_tool_call' && (runsTools || !isFunctionCall(item)),
     );
+    // The API also rejects a reasoning item without the item that followed
+    // it, so a reasoning item goes only if the next item stays. Walking
+    // backwards settles a run of reasoning items in one pass.
+    for (let i = output.length - 1; i >= 0; i--) {
+      if (output[i].type === 'reasoning') {
+        keep[i] = keep[i + 1] === true;
+      }
+    }
     // Output items are accepted back as input; a few output item types only
     // declare a wider `status` union than their input counterparts.
-    return items as InputItem[];
+    return output.filter((_item, i) => keep[i]) as InputItem[];
   },
 
   classifyOutcome,

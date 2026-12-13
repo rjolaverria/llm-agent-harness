@@ -111,6 +111,30 @@ describe('openaiResponsesBinding', () => {
     expect(openaiResponsesBinding.toAssistantMessage(cut)).toEqual([reasoning, message('partial')]);
   });
 
+  it('drops a reasoning item whose following item is dropped, including a run of them', () => {
+    const rs2 = { ...reasoning, id: 'rs_2' };
+    const rs3 = { ...reasoning, id: 'rs_3' };
+    const mixed = response([
+      reasoning,
+      customCall,
+      rs2,
+      rs3,
+      functionCall('1', 'get_weather', '{}'),
+    ]);
+    expect(openaiResponsesBinding.toAssistantMessage(mixed)).toEqual([
+      rs2,
+      rs3,
+      functionCall('1', 'get_weather', '{}'),
+    ]);
+    const cut = response([reasoning, rs2, functionCall('1', 'x', '{')], 'incomplete');
+    expect(openaiResponsesBinding.toAssistantMessage(cut)).toEqual([]);
+  });
+
+  it('drops a reasoning item that ends the output', () => {
+    const trailing = response([message('partial'), reasoning], 'incomplete');
+    expect(openaiResponsesBinding.toAssistantMessage(trailing)).toEqual([message('partial')]);
+  });
+
   it('drops custom-tool calls, which the harness never runs', () => {
     const mixed = response([customCall, functionCall('1', 'get_weather', '{}')]);
     expect(openaiResponsesBinding.toAssistantMessage(mixed)).toEqual([
@@ -259,7 +283,38 @@ describe('openaiResponsesBinding with runAgent', () => {
     expect(ran).toBe(0);
     expect(result.reason).toBe('done');
     expect(result.outcome).toEqual({ status: 'incomplete', finishReason: 'max_output_tokens' });
-    expect(result.messages).toEqual([{ role: 'user', content: 'hi' }, reasoning]);
+    // The reasoning item went with its cut-off call, so the history can be resumed.
+    expect(result.messages).toEqual([{ role: 'user', content: 'hi' }]);
+  });
+
+  it('resumes from an incomplete turn with no reasoning item left without its follower', async () => {
+    const cut = response(
+      [reasoning, message('partial'), { ...reasoning, id: 'rs_2' }, functionCall('1', 'x', '{')],
+      'incomplete',
+      'max_output_tokens',
+    );
+    const first = await runAgent({
+      binding: openaiResponsesBinding,
+      callModel: () => Promise.resolve(cut),
+      tools: [weather],
+      initialMessages: [{ role: 'user', content: 'hi' }],
+    });
+    let resumedWith: InputItem[] = [];
+    await runAgent({
+      binding: openaiResponsesBinding,
+      callModel: (messages) => {
+        resumedWith = [...messages];
+        return Promise.resolve(finalAnswer);
+      },
+      tools: [weather],
+      initialMessages: [...first.messages, { role: 'user', content: 'go on' }],
+    });
+    expect(resumedWith).toEqual([
+      { role: 'user', content: 'hi' },
+      reasoning,
+      message('partial'),
+      { role: 'user', content: 'go on' },
+    ]);
   });
 
   it('feeds invalid arguments back as a function_call_output the model can fix', async () => {
