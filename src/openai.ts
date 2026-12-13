@@ -62,8 +62,9 @@ export const openaiBinding: ProviderBinding<
     if (classifyOutcome(response).status !== 'tool_calls') {
       return [];
     }
-    const toolCalls = response.choices[0]?.message.tool_calls ?? [];
-    return toolCalls.filter(isFunctionToolCall).map((call) => ({
+    // classifyOutcome only returns 'tool_calls' when the first choice exists.
+    const toolCalls = response.choices[0].message.tool_calls?.filter(isFunctionToolCall) ?? [];
+    return toolCalls.map((call) => ({
       toolCallId: call.id,
       toolName: call.function.name,
       rawArgs: parseArguments(call.function.arguments),
@@ -84,7 +85,7 @@ export const openaiBinding: ProviderBinding<
     // tool_call_id in the transcript and make the next API request invalid.
     const functionToolCalls =
       classifyOutcome(response).status === 'tool_calls'
-        ? (message?.tool_calls?.filter(isFunctionToolCall) ?? [])
+        ? (message.tool_calls?.filter(isFunctionToolCall) ?? [])
         : [];
     const hasToolCalls = functionToolCalls.length > 0;
     const content = message?.content ?? null;

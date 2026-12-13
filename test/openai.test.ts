@@ -310,3 +310,61 @@ describe('openaiBinding.classifyOutcome', () => {
     },
   );
 });
+
+describe('openaiBinding edge cases', () => {
+  const empty = { ...finalResponse, choices: [] } as unknown as OpenAI.ChatCompletion;
+  const toolCallsFinishWithoutCalls = completion(
+    { role: 'assistant', content: null },
+    'tool_calls',
+  );
+
+  it('extracts only function tool calls, dropping custom ones', () => {
+    const mixed = completion(
+      {
+        role: 'assistant',
+        content: null,
+        tool_calls: [
+          {
+            id: 'call_1',
+            type: 'function',
+            function: { name: 'get_weather', arguments: '{"location":"SF"}' },
+          },
+          { id: 'call_2', type: 'custom', custom: { name: 'shell', input: 'ls' } },
+        ],
+      },
+      'tool_calls',
+    );
+    expect(openaiBinding.extractToolCalls(mixed)).toEqual([
+      { toolCallId: 'call_1', toolName: 'get_weather', rawArgs: { location: 'SF' } },
+    ]);
+  });
+
+  it('extracts nothing from a tool_calls finish that carries no tool_calls', () => {
+    expect(openaiBinding.extractToolCalls(toolCallsFinishWithoutCalls)).toEqual([]);
+  });
+
+  it('folds a placeholder for a tool_calls finish that carries no tool_calls', () => {
+    expect(openaiBinding.toAssistantMessage(toolCallsFinishWithoutCalls)).toEqual({
+      role: 'assistant',
+      content: '[response truncated]',
+    });
+  });
+
+  it('is not done when there are no choices', () => {
+    expect(openaiBinding.isDone(empty)).toBe(false);
+  });
+
+  it('folds a placeholder when there are no choices', () => {
+    expect(openaiBinding.toAssistantMessage(empty)).toEqual({
+      role: 'assistant',
+      content: '[response truncated]',
+    });
+  });
+
+  it('folds a plain final answer with its text content', () => {
+    expect(openaiBinding.toAssistantMessage(finalResponse)).toEqual({
+      role: 'assistant',
+      content: 'Sunny.',
+    });
+  });
+});

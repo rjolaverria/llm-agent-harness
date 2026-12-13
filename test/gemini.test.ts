@@ -237,3 +237,59 @@ describe('geminiBinding.classifyOutcome', () => {
     },
   );
 });
+
+describe('geminiBinding edge cases', () => {
+  const noCandidates = {} as GenerateContentResponse;
+  const emptyCandidates = { candidates: [] } as unknown as GenerateContentResponse;
+  const candidateWithoutContent = {
+    candidates: [{ finishReason: 'STOP', index: 0 }],
+  } as unknown as GenerateContentResponse;
+  const contentWithoutParts = (finishReason: string) =>
+    ({
+      candidates: [{ content: { role: 'model' }, finishReason, index: 0 }],
+    }) as unknown as GenerateContentResponse;
+
+  it.each([
+    ['no candidates field', noCandidates],
+    ['an empty candidates array', emptyCandidates],
+    ['a candidate without content', candidateWithoutContent],
+    ['content without parts', contentWithoutParts('STOP')],
+  ])('is done and extracts nothing with %s', (_label, r) => {
+    expect(geminiBinding.isDone(r)).toBe(true);
+    expect(geminiBinding.extractToolCalls(r)).toEqual([]);
+  });
+
+  it('uses an empty tool name, and an id built from it, when functionCall.name is missing', () => {
+    expect(geminiBinding.extractToolCalls(response([{ functionCall: { args: {} } }]))).toEqual([
+      { toolCallId: '-0', toolName: '', rawArgs: {} },
+    ]);
+  });
+
+  it('folds a STOP tool-call turn as the candidate content, functionCall parts included', () => {
+    expect(geminiBinding.toAssistantMessage(toolCallResponse)).toEqual({
+      role: 'model',
+      parts: [{ functionCall: { id: 'fc_1', name: 'get_weather', args: { location: 'SF' } } }],
+    });
+  });
+
+  it('folds a placeholder when there is no candidates field', () => {
+    expect(geminiBinding.toAssistantMessage(noCandidates)).toEqual({
+      role: 'model',
+      parts: [{ text: '[response truncated]' }],
+    });
+  });
+
+  it('folds a placeholder for a STOP turn whose content has no parts', () => {
+    expect(geminiBinding.toAssistantMessage(contentWithoutParts('STOP'))).toEqual({
+      role: 'model',
+      parts: [{ text: '[response truncated]' }],
+    });
+  });
+
+  it('folds a placeholder for an abnormal finish whose content has no parts', () => {
+    expect(geminiBinding.toAssistantMessage(contentWithoutParts('MAX_TOKENS'))).toEqual({
+      role: 'model',
+      parts: [{ text: '[response truncated]' }],
+    });
+  });
+});

@@ -70,6 +70,7 @@ interface RunContext<TMessage> {
  */
 class MaxToolErrorsStop extends Error {
   constructor() {
+    // Stryker disable next-line StringLiteral: the sentinel never escapes runAgent, so its message is unobservable.
     super('maxToolErrors exceeded');
   }
 }
@@ -185,7 +186,7 @@ export async function runAgent<TResponse, TMessage>(
       capExceeded: false,
     },
     maxLoops: maxTurns,
-    ...(signal !== undefined ? { signal } : {}),
+    signal,
     llmCaller: (ctx) => {
       if (ctx.capExceeded) {
         throw new MaxToolErrorsStop();
