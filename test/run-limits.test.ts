@@ -372,6 +372,68 @@ describe('toolConcurrency', () => {
   });
 });
 
+describe('a rejecting beforeToolCall with toolConcurrency', () => {
+  it('starts no further call, lets running calls settle, then rejects', async () => {
+    const gate = gatedTools(['a', 'b', 'c']);
+    const { callModel } = scriptedModel([
+      toolTurn(
+        { id: 'c1', name: 'a', args: {} },
+        { id: 'c2', name: 'b', args: {} },
+        { id: 'c3', name: 'c', args: {} },
+      ),
+      finalAnswer('never reached'),
+    ]);
+    let rejected = false;
+    const run = runAgent({
+      binding: fakeBinding,
+      callModel,
+      tools: gate.defs,
+      initialMessages,
+      toolConcurrency: 2,
+      beforeToolCall: async (call) => {
+        await Promise.resolve();
+        if (call.toolCallId === 'c1') {
+          throw new Error('guard broke');
+        }
+      },
+    }).catch((error: unknown) => {
+      rejected = true;
+      throw error;
+    });
+    await flush();
+    expect(gate.events).toEqual(['start b']);
+    expect(rejected).toBe(false);
+    gate.release('b');
+    await expect(run).rejects.toThrow('guard broke');
+    expect(gate.events).toEqual(['start b', 'end b']);
+    expect(gate.started('c')).toBe(false);
+  });
+
+  it('rethrows the first rejection when several calls reject', async () => {
+    const { def } = countingTool('t');
+    const { callModel } = scriptedModel([
+      toolTurn({ id: 'c1', name: 't', args: {} }, { id: 'c2', name: 't', args: {} }),
+      finalAnswer('never reached'),
+    ]);
+    await expect(
+      runAgent({
+        binding: fakeBinding,
+        callModel,
+        tools: [def],
+        initialMessages,
+        toolConcurrency: 2,
+        beforeToolCall: async (call) => {
+          if (call.toolCallId === 'c1') {
+            await flush();
+            throw new Error('later');
+          }
+          throw new Error('sooner');
+        },
+      }),
+    ).rejects.toThrow('sooner');
+  });
+});
+
 describe('cancellation during a tool batch', () => {
   it('starts no queued call after the abort and lets the running call finish', async () => {
     const controller = new AbortController();
