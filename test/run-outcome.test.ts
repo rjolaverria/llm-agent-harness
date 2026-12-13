@@ -56,6 +56,36 @@ describe('outcomeOf without classifyOutcome', () => {
       finishReason: undefined,
     });
   });
+
+  it('reports unknown when a binding without a classifier stops on an incomplete response', async () => {
+    // A custom binding whose isDone is true for any turn without tool calls,
+    // so it stops on a cut-off answer exactly as it stops on a real one.
+    type Cut = FakeResponse & { truncated: boolean };
+    const stopsOnAnything: ProviderBinding<Cut, FakeMessage> = {
+      extractToolCalls: (r) => fakeBinding.extractToolCalls(r),
+      isDone: (r) => r.toolCalls.length === 0,
+      toAssistantMessage: (r) => fakeBinding.toAssistantMessage(r),
+      toToolResultMessage: (results) => fakeBinding.toToolResultMessage(results),
+    };
+    const incomplete: Cut = {
+      toolCalls: [],
+      text: 'The weather in S',
+      done: false,
+      truncated: true,
+    };
+    const result = await runAgent({
+      binding: stopsOnAnything,
+      callModel: () => Promise.resolve(incomplete),
+      tools: [],
+      initialMessages,
+    });
+    expect(result.reason).toBe('done');
+    expect(result.lastResponse).toBe(incomplete);
+    expect(outcomeOf(stopsOnAnything, incomplete)).toEqual({
+      status: 'unknown',
+      finishReason: undefined,
+    });
+  });
 });
 
 describe('outcomeOf with classifyOutcome', () => {
