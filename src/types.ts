@@ -42,18 +42,12 @@ export interface ModelOutcome {
 }
 
 /**
- * The provider translation contract — the core of this library. Implementations
- * must be pure: `extractToolCalls` may be called more than once per response.
+ * The parts every binding shares. Implementations must be pure:
+ * `extractToolCalls` may be called more than once per response.
  */
-export interface ProviderBinding<TResponse, TMessage> {
+export interface ProviderBindingBase<TResponse, TMessage> {
   extractToolCalls(response: TResponse): ToolCallRequest[];
   isDone(response: TResponse): boolean;
-  /**
-   * Fold the response into history as the assistant turn. Return an array
-   * when the provider's history holds one entry per output item (the OpenAI
-   * Responses API, for example); entries are appended in order.
-   */
-  toAssistantMessage(response: TResponse): TMessage | TMessage[];
   toToolResultMessage(results: ToolResultItem[]): TMessage | TMessage[];
   /**
    * Optional, for reporting only. Classify how a response finished; read it
@@ -63,6 +57,33 @@ export interface ProviderBinding<TResponse, TMessage> {
    */
   classifyOutcome?(response: TResponse): ModelOutcome;
 }
+
+/**
+ * The provider translation contract — the core of this library. Each
+ * response folds into history as one assistant message.
+ */
+export interface ProviderBinding<TResponse, TMessage> extends ProviderBindingBase<
+  TResponse,
+  TMessage
+> {
+  toAssistantMessage(response: TResponse): TMessage;
+}
+
+/**
+ * A binding whose provider keeps history as one entry per output item (the
+ * OpenAI Responses API, for example), so a response folds into several
+ * messages, appended in order.
+ */
+export interface MultiMessageProviderBinding<TResponse, TMessage> extends ProviderBindingBase<
+  TResponse,
+  TMessage
+> {
+  toAssistantMessages(response: TResponse): TMessage[];
+}
+
+/** Either kind of binding; what `runAgent` and `outcomeOf` accept. */
+export type AnyProviderBinding<TResponse, TMessage> =
+  ProviderBinding<TResponse, TMessage> | MultiMessageProviderBinding<TResponse, TMessage>;
 
 /** Passed to every tool `execute`. Anything else a tool needs, it closes over. */
 export interface ToolContext {

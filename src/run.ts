@@ -1,5 +1,5 @@
 import { agentLoop, type AgentLoopAbortSignal, type AgentLoopErrorAction } from 'llm-agent-loop';
-import type { ModelOutcome, ProviderBinding, ToolCallRequest, ToolResultItem } from './types.js';
+import type { AnyProviderBinding, ModelOutcome, ToolCallRequest, ToolResultItem } from './types.js';
 import { stringifyToolResult, validateToolArgs, type AnyToolDefinition } from './tool.js';
 
 export interface AgentStep<TResponse> {
@@ -15,7 +15,7 @@ export interface AgentStep<TResponse> {
 export type BeforeToolCallOutcome = undefined | void | { block: string };
 
 export interface RunAgentOptions<TResponse, TMessage> {
-  binding: ProviderBinding<TResponse, TMessage>;
+  binding: AnyProviderBinding<TResponse, TMessage>;
   callModel: (messages: TMessage[]) => Promise<TResponse>;
   tools: readonly AnyToolDefinition[];
   initialMessages: readonly TMessage[];
@@ -144,9 +144,19 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
-/** A binding may return one message or several; history always gets a flat list. */
+/** A tool-result hook may return one message or several; history always gets a flat list. */
 function asArray<T>(value: T | T[]): T[] {
   return Array.isArray(value) ? value : [value];
+}
+
+/** The messages a response folds into, from whichever hook the binding has. */
+function assistantMessages<TResponse, TMessage>(
+  binding: AnyProviderBinding<TResponse, TMessage>,
+  response: TResponse,
+): TMessage[] {
+  return 'toAssistantMessages' in binding
+    ? binding.toAssistantMessages(response)
+    : [binding.toAssistantMessage(response)];
 }
 
 function assertLimit(name: string, value: number, min: number): void {
@@ -164,7 +174,7 @@ function assertLimit(name: string, value: number, min: number): void {
  * `'unknown'` for anything else, with no `finishReason`.
  */
 export function outcomeOf<TResponse, TMessage>(
-  binding: ProviderBinding<TResponse, TMessage>,
+  binding: AnyProviderBinding<TResponse, TMessage>,
   response: TResponse,
 ): ModelOutcome {
   if (binding.classifyOutcome !== undefined) {
@@ -323,7 +333,7 @@ export async function runAgent<TResponse, TMessage>(
 
       const messages = [
         ...ctx.messages,
-        ...asArray(binding.toAssistantMessage(response)),
+        ...assistantMessages(binding, response),
         ...asArray(binding.toToolResultMessage(toolResults)),
       ];
 
@@ -361,7 +371,7 @@ export async function runAgent<TResponse, TMessage>(
       // The loop does not run updateContext for the terminal response; fold it
       // here so result.messages is always the complete transcript.
       const response = loopResult.lastResponse as TResponse;
-      messages = [...ctx.messages, ...asArray(binding.toAssistantMessage(response))];
+      messages = [...ctx.messages, ...assistantMessages(binding, response)];
       if (onStep) {
         await onStep({
           turn: loopResult.iterations,

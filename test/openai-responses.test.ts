@@ -95,7 +95,7 @@ describe('openaiResponsesBinding', () => {
   });
 
   it('replays every output item natively and in order on a tool-call turn', () => {
-    expect(openaiResponsesBinding.toAssistantMessage(parallelCalls)).toEqual([
+    expect(openaiResponsesBinding.toAssistantMessages(parallelCalls)).toEqual([
       reasoning,
       functionCall('1', 'get_weather', '{"location":"SF"}'),
       functionCall('2', 'get_weather', '{"location":"NYC"}'),
@@ -108,7 +108,10 @@ describe('openaiResponsesBinding', () => {
       'incomplete',
       'max_output_tokens',
     );
-    expect(openaiResponsesBinding.toAssistantMessage(cut)).toEqual([reasoning, message('partial')]);
+    expect(openaiResponsesBinding.toAssistantMessages(cut)).toEqual([
+      reasoning,
+      message('partial'),
+    ]);
   });
 
   it('drops a reasoning item whose following item is dropped, including a run of them', () => {
@@ -121,23 +124,23 @@ describe('openaiResponsesBinding', () => {
       rs3,
       functionCall('1', 'get_weather', '{}'),
     ]);
-    expect(openaiResponsesBinding.toAssistantMessage(mixed)).toEqual([
+    expect(openaiResponsesBinding.toAssistantMessages(mixed)).toEqual([
       rs2,
       rs3,
       functionCall('1', 'get_weather', '{}'),
     ]);
     const cut = response([reasoning, rs2, functionCall('1', 'x', '{')], 'incomplete');
-    expect(openaiResponsesBinding.toAssistantMessage(cut)).toEqual([]);
+    expect(openaiResponsesBinding.toAssistantMessages(cut)).toEqual([]);
   });
 
   it('drops a reasoning item that ends the output', () => {
     const trailing = response([message('partial'), reasoning], 'incomplete');
-    expect(openaiResponsesBinding.toAssistantMessage(trailing)).toEqual([message('partial')]);
+    expect(openaiResponsesBinding.toAssistantMessages(trailing)).toEqual([message('partial')]);
   });
 
   it('drops custom-tool calls, which the harness never runs', () => {
     const mixed = response([customCall, functionCall('1', 'get_weather', '{}')]);
-    expect(openaiResponsesBinding.toAssistantMessage(mixed)).toEqual([
+    expect(openaiResponsesBinding.toAssistantMessages(mixed)).toEqual([
       functionCall('1', 'get_weather', '{}'),
     ]);
     expect(openaiResponsesBinding.extractToolCalls(mixed)).toEqual([

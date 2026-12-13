@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import { z } from 'zod';
 import { runAgent, type AgentStep } from '../src/run.js';
 import { tool } from '../src/tool.js';
-import type { ProviderBinding, ToolContext } from '../src/types.js';
+import type { MultiMessageProviderBinding, ProviderBinding, ToolContext } from '../src/types.js';
 import {
   fakeBinding,
   finalAnswer,
@@ -130,9 +130,11 @@ describe('runAgent details', () => {
 });
 
 describe('bindings that fold a response into several messages', () => {
-  const splitBinding: ProviderBinding<FakeResponse, FakeMessage> = {
-    ...fakeBinding,
-    toAssistantMessage: (r) => [
+  const splitBinding: MultiMessageProviderBinding<FakeResponse, FakeMessage> = {
+    extractToolCalls: (r) => fakeBinding.extractToolCalls(r),
+    isDone: (r) => fakeBinding.isDone(r),
+    toToolResultMessage: (results) => fakeBinding.toToolResultMessage(results),
+    toAssistantMessages: (r) => [
       { kind: 'user', text: `before ${r.text}` },
       { kind: 'assistant', response: r },
     ],
@@ -163,5 +165,58 @@ describe('bindings that fold a response into several messages', () => {
       { kind: 'user', text: 'before done' },
       { kind: 'assistant', response: last },
     ]);
+  });
+
+  it('infers the response and message types from a multi-message binding', async () => {
+    const { callModel } = scriptedModel([finalAnswer('done')]);
+    const result = await runAgent({
+      binding: splitBinding,
+      callModel: (messages) => {
+        expectTypeOf(messages).toEqualTypeOf<FakeMessage[]>();
+        return callModel(messages);
+      },
+      tools: [],
+      initialMessages,
+    });
+    expectTypeOf(result.messages).toEqualTypeOf<FakeMessage[]>();
+    expectTypeOf(result.lastResponse).toEqualTypeOf<FakeResponse | undefined>();
+  });
+
+  it('uses toAssistantMessages when a binding has both hooks', async () => {
+    const both = { ...splitBinding, toAssistantMessage: fakeBinding.toAssistantMessage };
+    const { callModel } = scriptedModel([finalAnswer('done')]);
+    const result = await runAgent({ binding: both, callModel, tools: [], initialMessages });
+    expect(result.messages).toEqual([
+      ...initialMessages,
+      { kind: 'user', text: 'before done' },
+      { kind: 'assistant', response: finalAnswer('done') },
+    ]);
+  });
+});
+
+describe('a single-message binding whose message type is an array', () => {
+  type Parts = string[];
+  const partsBinding: ProviderBinding<FakeResponse, Parts> = {
+    extractToolCalls: (r) => fakeBinding.extractToolCalls(r),
+    isDone: (r) => fakeBinding.isDone(r),
+    toAssistantMessage: (r) => ['assistant', r.text],
+    toToolResultMessage: (results) => results.map((x) => x.result),
+  };
+
+  it('appends the array as one message, not as several', async () => {
+    const result = await runAgent({
+      binding: partsBinding,
+      callModel: () => Promise.resolve(finalAnswer('done')),
+      tools: [],
+      initialMessages: [['user', 'hi']],
+    });
+    expect(result.messages).toEqual([
+      ['user', 'hi'],
+      ['assistant', 'done'],
+    ]);
+  });
+
+  it('types toAssistantMessage as returning exactly one message', () => {
+    expectTypeOf(partsBinding.toAssistantMessage).returns.toEqualTypeOf<Parts>();
   });
 });

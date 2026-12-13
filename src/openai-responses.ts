@@ -2,7 +2,7 @@
 // peer dependency). Copy it and own it if you prefer. For Chat Completions,
 // use ./openai.ts instead.
 import type OpenAI from 'openai';
-import type { ModelOutcome, ProviderBinding, ToolResultItem } from './types.js';
+import type { ModelOutcome, MultiMessageProviderBinding, ToolResultItem } from './types.js';
 import type { AnyToolDefinition } from './tool.js';
 
 type Response = OpenAI.Responses.Response;
@@ -52,7 +52,7 @@ function classifyOutcome(response: Response): ModelOutcome {
   return { status: 'success', finishReason: status };
 }
 
-export const openaiResponsesBinding: ProviderBinding<Response, InputItem> = {
+export const openaiResponsesBinding: MultiMessageProviderBinding<Response, InputItem> = {
   extractToolCalls(response) {
     // Only a completed response guarantees complete function_call items; an
     // incomplete or refused one can carry calls that are cut off or unsafe.
@@ -71,7 +71,7 @@ export const openaiResponsesBinding: ProviderBinding<Response, InputItem> = {
     return classifyOutcome(response).status === 'success';
   },
 
-  toAssistantMessage(response) {
+  toAssistantMessages(response) {
     // Replay the output items as input items, in order: reasoning, messages
     // and function calls stay native, so the next request sees exactly what
     // the model produced. Function calls are kept only on a tool-call finish,

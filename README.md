@@ -117,8 +117,8 @@ interface ProviderBinding<TResponse, TMessage> {
   /** Model finished with a plain answer — no more tool calls this turn. */
   isDone(response: TResponse): boolean;
 
-  /** Fold this response into history as the assistant turn (one message or several, in order). */
-  toAssistantMessage(response: TResponse): TMessage | TMessage[];
+  /** Fold this response into history as the assistant turn. */
+  toAssistantMessage(response: TResponse): TMessage;
 
   /** Format executed-tool results for the next request. */
   toToolResultMessage(results: ToolResultItem[]): TMessage | TMessage[];
@@ -135,6 +135,16 @@ this) before handing them to you. `ToolResultItem` is
 `classifyOutcome` is for reporting only and never changes which tools run;
 see [Model outcomes](#model-outcomes) below. Leave it out and `outcomeOf`
 derives a coarser outcome for you.
+
+Some providers keep history as one entry per output item, so a response
+doesn't fold into a single assistant message. For those, implement
+`MultiMessageProviderBinding` instead: the same interface with
+`toAssistantMessages(response): TMessage[]` in place of
+`toAssistantMessage`. `runAgent` appends those messages in order. It is a
+separate hook rather than a wider return type, so an existing binding, and
+any code that calls its `toAssistantMessage`, is untouched, and a provider
+whose single message is itself an array is never mistaken for a list.
+`runAgent` and `outcomeOf` accept either kind (`AnyProviderBinding`).
 
 Here is the entire shipped Anthropic binding, `src/anthropic.ts`, unabridged —
 about 70 lines once you strip comments:
@@ -289,8 +299,8 @@ writing your own binding:
   that would go unanswered on the next request.
 - **The Responses API has no single assistant message.** A response is a
   list of output items (reasoning, messages, function calls), so
-  `openaiResponsesBinding.toAssistantMessage` returns an array: every output
-  item, natively and in order, which the harness appends to the transcript
+  `openaiResponsesBinding` is a `MultiMessageProviderBinding`, and its
+  `toAssistantMessages` returns every output item, natively and in order, which the harness appends to the transcript
   one by one. Results go back by `call_id` (not the item's own `id`). On any
   finish other than a completed tool-call turn, `function_call` items are
   dropped from the replay, and custom-tool calls are always dropped, so no

@@ -1,7 +1,10 @@
 export type {
+  AnyProviderBinding,
   ModelOutcome,
   ModelOutcomeStatus,
+  MultiMessageProviderBinding,
   ProviderBinding,
+  ProviderBindingBase,
   ToolCallRequest,
   ToolContext,
   ToolResultItem,

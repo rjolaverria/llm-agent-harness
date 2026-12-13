@@ -44,6 +44,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `incomplete_details.reason`. `toOpenAIResponsesTools` maps tools to
   Responses function tools. The Chat Completions binding is unchanged. A live
   example is in `examples/openai-responses.ts`.
+- **`MultiMessageProviderBinding`, for providers whose response folds into
+  several history entries.** It has `toAssistantMessages(response):
+TMessage[]` in place of `toAssistantMessage`; `runAgent` appends the
+  messages in order. `ProviderBinding` and its `toAssistantMessage` are
+  unchanged. `runAgent` and `outcomeOf` take either kind, typed as
+  `AnyProviderBinding`; `ProviderBindingBase` holds the shared methods.
 
 ### Changed
 
@@ -58,10 +64,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `openaiBinding` no longer extracts or folds `tool_calls` from a response
   that also carries a `message.refusal`.
-- `ProviderBinding.toAssistantMessage` may return an array of messages,
-  appended in order, like `toToolResultMessage` already could. Bindings that
-  return one message compile and behave as before; code that calls a shipped
-  binding's `toAssistantMessage` directly now sees `TMessage | TMessage[]`.
 
 ## [0.1.1] - 2026-08-05
 
