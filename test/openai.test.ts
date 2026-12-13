@@ -2,7 +2,7 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 import type OpenAI from 'openai';
 import { z } from 'zod';
 import { openaiBinding, toOpenAITools } from '../src/openai.js';
-import { runAgent } from '../src/run.js';
+import { outcomeOf, runAgent } from '../src/run.js';
 import { tool } from '../src/tool.js';
 
 function completion(message: Record<string, unknown>, finishReason: string): OpenAI.ChatCompletion {
@@ -284,7 +284,7 @@ describe('openaiBinding.classifyOutcome', () => {
     ['refused', contentFilterWithToolCalls, 'content_filter'],
     ['refused', refusalWithToolCalls, 'tool_calls'],
   ] as const)(
-    'reports a %s outcome through runAgent without running tools on the terminal turn',
+    'runs no tools on a %s turn, and outcomeOf reports it from lastResponse',
     async (status, terminal, finishReason) => {
       let executed = 0;
       const weather = tool({
@@ -305,7 +305,8 @@ describe('openaiBinding.classifyOutcome', () => {
       });
       expect(executed).toBe(0);
       expect(result.reason).toBe('done');
-      expect(result.outcome).toEqual({ status, finishReason });
+      expect(outcomeOf(openaiBinding, terminal)).toEqual({ status, finishReason });
+      expect(result.lastResponse).toBe(terminal);
       expect(result.messages).toHaveLength(2);
     },
   );

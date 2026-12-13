@@ -131,10 +131,10 @@ interface ProviderBinding<TResponse, TMessage> {
 `ToolCallRequest` is `{ toolCallId, toolName, rawArgs: unknown }`. `rawArgs`
 is provider-parsed — a binding decodes JSON-string arguments (OpenAI does
 this) before handing them to you. `ToolResultItem` is
-`{ toolCallId, toolName, result: string, isError: boolean }`. `ModelOutcome`
-is `{ status, finishReason }`, covered under
-[Model outcomes](#model-outcomes) below; leave `classifyOutcome` out and the
-harness derives a coarser outcome for you.
+`{ toolCallId, toolName, result: string, isError: boolean }`.
+`classifyOutcome` is for reporting only and never changes which tools run;
+see [Model outcomes](#model-outcomes) below. Leave it out and `outcomeOf`
+derives a coarser outcome for you.
 
 Here is the entire shipped Anthropic binding, `src/anthropic.ts`, unabridged —
 about 70 lines once you strip comments:
@@ -374,27 +374,32 @@ special-case "the last response isn't in the array yet."
 - `'error'` — `retry` returned `'stop'` for a `callModel` rejection. This is
   the only path that produces `'error'`.
 
-`outcome` says how `lastResponse` finished; see the next section.
+To find out how `lastResponse` finished, see the next section.
 
 #### Model outcomes
 
 `reason: 'done'` only says the run stopped because the model stopped asking
-for tools. `result.outcome` says _why_ the model stopped, so you can tell a
-real answer from one that was cut off or refused:
+for tools. To find out _why_ the model stopped, and tell a real answer from
+one that was cut off or refused, pass `lastResponse` to the opt-in
+`outcomeOf` helper:
 
 ```ts
+import { outcomeOf, runAgent } from 'llm-agent-harness';
+
 const result = await runAgent({ binding: anthropicBinding, callModel, tools, initialMessages });
 
-if (result.reason === 'done' && result.outcome?.status !== 'success') {
-  // Truncated, refused/filtered, or something unrecognized. The provider's own
-  // value is in result.outcome.finishReason; the full response is in lastResponse.
+if (result.lastResponse !== undefined) {
+  const outcome = outcomeOf(anthropicBinding, result.lastResponse);
+  if (outcome.status !== 'success') {
+    // Truncated, refused/filtered, or something unrecognized. Decide here
+    // whether to show the partial answer, retry, or continue. The provider's
+    // own value is in outcome.finishReason.
+  }
 }
 ```
 
-`outcome` is `{ status, finishReason }` and is present whenever
-`lastResponse` is (it is absent only when no response ever arrived, e.g. the
-first `callModel` failed). `finishReason` is the provider's raw value,
-verbatim. `status` is one of:
+`outcomeOf` returns `{ status, finishReason }`. `finishReason` is the
+provider's raw value, verbatim. `status` is one of:
 
 | `status`       | Meaning                                                                                   |
 | -------------- | ----------------------------------------------------------------------------------------- |
@@ -414,19 +419,17 @@ How the shipped bindings map provider values:
 | `'refused'`    | `refusal`                                                   | `content_filter`, or any finish with `message.refusal` | `SAFETY`, `RECITATION`, `BLOCKLIST`, `PROHIBITED_CONTENT`, `SPII`, `IMAGE_SAFETY`, `IMAGE_PROHIBITED_CONTENT`, `IMAGE_RECITATION`; a blocked prompt (`promptFeedback.blockReason`, no candidates) |
 | `'unknown'`    | anything else                                               | anything else (e.g. `function_call`), or no choice     | anything else (e.g. `MALFORMED_FUNCTION_CALL`, `OTHER`)                                                                                                                                           |
 
-**Incomplete turns never start tools.** When a binding implements
-`classifyOutcome`, a turn runs tools only if its status is `'tool_calls'`.
-Any other status makes the turn terminal (`reason: 'done'`) even if
-`extractToolCalls` returned calls, so a truncated or refused response can't
-dispatch a half-formed tool call. Your binding's `toAssistantMessage` still
-decides how that turn is folded into `messages`; the shipped ones drop
-unexecuted tool calls so the transcript stays valid for the next request.
+**Reporting only.** `runAgent` never calls `classifyOutcome`, and its result
+and control flow are the same with or without it. `extractToolCalls` is the
+one place that decides which calls are eligible to run, so a binding that
+must not run the calls on a truncated or refused response returns none from
+`extractToolCalls`, and drops them in `toAssistantMessage` so the transcript
+stays valid for the next request. The shipped bindings do both.
 
 A binding without `classifyOutcome` gets a derived outcome: `'success'` when
 `isDone` is true, `'tool_calls'` when tool calls were extracted, otherwise
-`'unknown'`, always with `finishReason: undefined`. The same derivation is
-exported as `outcomeOf(binding, response)` if you want to classify a response
-yourself, for example inside `onStep`.
+`'unknown'`, always with `finishReason: undefined`. `outcomeOf` works on any
+response, so you can also call it inside `onStep`.
 
 ### `tool(def)`
 

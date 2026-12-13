@@ -43,8 +43,7 @@ export interface ModelOutcome {
 
 /**
  * The provider translation contract — the core of this library. Implementations
- * must be pure: `extractToolCalls` and `classifyOutcome` may be called more
- * than once per response.
+ * must be pure: `extractToolCalls` may be called more than once per response.
  */
 export interface ProviderBinding<TResponse, TMessage> {
   extractToolCalls(response: TResponse): ToolCallRequest[];
@@ -52,11 +51,10 @@ export interface ProviderBinding<TResponse, TMessage> {
   toAssistantMessage(response: TResponse): TMessage;
   toToolResultMessage(results: ToolResultItem[]): TMessage | TMessage[];
   /**
-   * Optional. Classify how a response finished. When present, a turn runs
-   * tools only if its status is `'tool_calls'`: any other status makes the
-   * turn terminal, even if `extractToolCalls` returned calls. Its result is
-   * reported as `RunAgentResult.outcome`. Bindings without it get an outcome
-   * derived from `isDone` and `extractToolCalls`.
+   * Optional, for reporting only. Classify how a response finished; read it
+   * through `outcomeOf(binding, response)`. `runAgent` never calls it, so it
+   * has no effect on which tools run: `extractToolCalls` alone decides that,
+   * and should return no calls for a response whose calls must not run.
    */
   classifyOutcome?(response: TResponse): ModelOutcome;
 }
