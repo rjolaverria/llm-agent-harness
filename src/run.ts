@@ -168,25 +168,17 @@ function assertLimit(name: string, value: number, min: number): void {
 /**
  * Classify how a response finished, for reporting. `runAgent` never calls it:
  * pass it `result.lastResponse` (or a step's response) when you want to tell
- * a normal answer from a truncated or refused one. Uses
- * `binding.classifyOutcome` when present. Otherwise derives it: `'success'`
- * when `isDone`, `'tool_calls'` when tool calls were extracted, and
- * `'unknown'` for anything else, with no `finishReason`.
+ * a normal answer from a truncated or refused one. Returns
+ * `binding.classifyOutcome(response)`, or `'unknown'` with no `finishReason`
+ * when the binding has no classifier; it never guesses from other hooks.
  */
 export function outcomeOf<TResponse, TMessage>(
   binding: AnyProviderBinding<TResponse, TMessage>,
   response: TResponse,
 ): ModelOutcome {
-  if (binding.classifyOutcome !== undefined) {
-    return binding.classifyOutcome(response);
-  }
-  if (binding.isDone(response)) {
-    return { status: 'success', finishReason: undefined };
-  }
-  if (binding.extractToolCalls(response).length > 0) {
-    return { status: 'tool_calls', finishReason: undefined };
-  }
-  return { status: 'unknown', finishReason: undefined };
+  return binding.classifyOutcome !== undefined
+    ? binding.classifyOutcome(response)
+    : { status: 'unknown', finishReason: undefined };
 }
 
 export async function runAgent<TResponse, TMessage>(

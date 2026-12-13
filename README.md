@@ -134,7 +134,7 @@ this) before handing them to you. `ToolResultItem` is
 `{ toolCallId, toolName, result: string, isError: boolean }`.
 `classifyOutcome` is for reporting only and never changes which tools run;
 see [Model outcomes](#model-outcomes) below. Leave it out and `outcomeOf`
-derives a coarser outcome for you.
+reports `'unknown'`.
 
 Some providers keep history as one entry per output item, so a response
 doesn't fold into a single assistant message. For those, implement
@@ -453,9 +453,9 @@ must not run the calls on a truncated or refused response returns none from
 `extractToolCalls`, and drops them in `toAssistantMessage` so the transcript
 stays valid for the next request. The shipped bindings do both.
 
-A binding without `classifyOutcome` gets a derived outcome: `'success'` when
-`isDone` is true, `'tool_calls'` when tool calls were extracted, otherwise
-`'unknown'`, always with `finishReason: undefined`. `outcomeOf` works on any
+For a binding without `classifyOutcome`, `outcomeOf` returns
+`{ status: 'unknown', finishReason: undefined }` for every response; it
+doesn't guess from `isDone` or `extractToolCalls`. `outcomeOf` works on any
 response, so you can also call it inside `onStep`.
 
 ### `tool(def)`

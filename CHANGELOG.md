@@ -21,8 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `stop_reason`, OpenAI `finish_reason` and `message.refusal`, Gemini
   `finishReason` and `promptFeedback.blockReason`). It is for reporting only:
   `runAgent` never calls it, and `extractToolCalls` still alone decides which
-  calls run. Bindings without it get an outcome derived from `isDone` and
-  `extractToolCalls`. Existing bindings compile unchanged.
+  calls run. For a binding without it, `outcomeOf` reports `'unknown'`.
+  Existing bindings compile unchanged.
 - **`maxToolRequests` caps the tool requests a run admits.** It is an
   admissions budget: each requested call takes a slot before
   `beforeToolCall` and argument validation, so a blocked or invalid request
