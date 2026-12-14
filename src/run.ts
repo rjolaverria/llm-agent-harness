@@ -1,5 +1,5 @@
 import { agentLoop, type AgentLoopAbortSignal, type AgentLoopErrorAction } from 'llm-agent-loop';
-import type { ModelOutcome, ProviderBinding, ToolCallRequest, ToolResultItem } from './types.js';
+import type { ProviderBinding, ToolCallRequest, ToolResultItem } from './types.js';
 import { stringifyToolResult, validateToolArgs, type AnyToolDefinition } from './tool.js';
 
 export interface AgentStep<TResponse> {
@@ -153,22 +153,6 @@ function assertLimit(name: string, value: number, min: number): void {
   if (value !== Infinity && !(Number.isInteger(value) && value >= min)) {
     throw new Error(`runAgent: ${name} must be an integer >= ${min} or Infinity`);
   }
-}
-
-/**
- * Classify how a response finished, for reporting. `runAgent` never calls it:
- * pass it `result.lastResponse` (or a step's response) when you want to tell
- * a normal answer from a truncated or refused one. Returns
- * `binding.classifyOutcome(response)`, or `'unknown'` with no `finishReason`
- * when the binding has no classifier; it never guesses from other hooks.
- */
-export function outcomeOf<TResponse, TMessage>(
-  binding: ProviderBinding<TResponse, TMessage>,
-  response: TResponse,
-): ModelOutcome {
-  return binding.classifyOutcome !== undefined
-    ? binding.classifyOutcome(response)
-    : { status: 'unknown', finishReason: undefined };
 }
 
 export async function runAgent<TResponse, TMessage>(

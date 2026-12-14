@@ -2,7 +2,7 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 import type { Content, GenerateContentResponse } from '@google/genai';
 import { z } from 'zod';
 import { geminiBinding, toGeminiTools } from '../src/gemini.js';
-import { outcomeOf, runAgent } from '../src/run.js';
+import { runAgent } from '../src/run.js';
 import { tool } from '../src/tool.js';
 
 function response(parts: unknown[], finishReason = 'STOP'): GenerateContentResponse {
@@ -138,105 +138,6 @@ describe('geminiBinding', () => {
     expect(result.reason).toBe('done');
     expect(result.messages).toHaveLength(4);
   });
-});
-
-describe('geminiBinding.classifyOutcome', () => {
-  it('classifies STOP with functionCall parts as tool_calls', () => {
-    expect(geminiBinding.classifyOutcome!(toolCallResponse)).toEqual({
-      status: 'tool_calls',
-      finishReason: 'STOP',
-    });
-  });
-
-  it('classifies STOP without functionCall parts as success', () => {
-    expect(geminiBinding.classifyOutcome!(finalResponse)).toEqual({
-      status: 'success',
-      finishReason: 'STOP',
-    });
-  });
-
-  it.each([
-    ['MAX_TOKENS', 'incomplete'],
-    ['SAFETY', 'refused'],
-    ['RECITATION', 'refused'],
-    ['BLOCKLIST', 'refused'],
-    ['PROHIBITED_CONTENT', 'refused'],
-    ['SPII', 'refused'],
-    ['IMAGE_SAFETY', 'refused'],
-    ['IMAGE_PROHIBITED_CONTENT', 'refused'],
-    ['IMAGE_RECITATION', 'refused'],
-    ['MALFORMED_FUNCTION_CALL', 'unknown'],
-    ['UNEXPECTED_TOOL_CALL', 'unknown'],
-    ['LANGUAGE', 'unknown'],
-    ['OTHER', 'unknown'],
-    ['FINISH_REASON_UNSPECIFIED', 'unknown'],
-  ] as const)('classifies finishReason %s as %s', (finishReason, status) => {
-    expect(geminiBinding.classifyOutcome!(response([{ text: 'x' }], finishReason))).toEqual({
-      status,
-      finishReason,
-    });
-  });
-
-  it('classifies a candidate without a finishReason as unknown', () => {
-    const noReason = {
-      candidates: [{ content: { role: 'model', parts: [{ text: 'x' }] }, index: 0 }],
-    } as unknown as GenerateContentResponse;
-    expect(geminiBinding.classifyOutcome!(noReason)).toEqual({
-      status: 'unknown',
-      finishReason: undefined,
-    });
-  });
-
-  it('classifies a blocked prompt (no candidates) as refused with its block reason', () => {
-    const blocked = {
-      candidates: [],
-      promptFeedback: { blockReason: 'PROHIBITED_CONTENT' },
-    } as unknown as GenerateContentResponse;
-    expect(geminiBinding.classifyOutcome!(blocked)).toEqual({
-      status: 'refused',
-      finishReason: 'PROHIBITED_CONTENT',
-    });
-  });
-
-  it('classifies no candidates and no block reason as unknown', () => {
-    expect(geminiBinding.classifyOutcome!({} as GenerateContentResponse)).toEqual({
-      status: 'unknown',
-      finishReason: undefined,
-    });
-  });
-
-  it.each([
-    ['success', finalResponse, 'STOP'],
-    ['incomplete', maxTokensWithFunctionCall, 'MAX_TOKENS'],
-    ['refused', response([{ text: 'partial' }], 'SAFETY'), 'SAFETY'],
-    ['unknown', malformedFunctionCall, 'MALFORMED_FUNCTION_CALL'],
-  ] as const)(
-    'runs no tools on a %s turn, and outcomeOf reports it from lastResponse',
-    async (status, terminal, finishReason) => {
-      let executed = 0;
-      const weather = tool({
-        name: 'get_weather',
-        description: 'Get weather',
-        schema: z.object({ location: z.string() }),
-        jsonSchema: { type: 'object', properties: { location: { type: 'string' } } },
-        execute: () => {
-          executed++;
-          return '72°F';
-        },
-      });
-      const result = await runAgent({
-        binding: geminiBinding,
-        callModel: () => Promise.resolve(terminal),
-        tools: [weather],
-        initialMessages: [{ role: 'user', parts: [{ text: 'Weather in SF?' }] }],
-      });
-      expect(executed).toBe(0);
-      expect(result.reason).toBe('done');
-      expect(outcomeOf(geminiBinding, terminal)).toEqual({ status, finishReason });
-      expect(result.lastResponse).toBe(terminal);
-      expect(result.messages).toHaveLength(2);
-    },
-  );
 });
 
 describe('geminiBinding edge cases', () => {

@@ -2,40 +2,12 @@
 // Copy it and own it if you prefer. Note: functionResponse.response must be an
 // object; we wrap results as { result } and errors as { error }.
 import type { Content, GenerateContentResponse, Tool } from '@google/genai';
-import type { ModelOutcome, ModelOutcomeStatus, ProviderBinding, ToolResultItem } from './types.js';
+import type { ProviderBinding, ToolResultItem } from './types.js';
 import type { AnyToolDefinition } from './tool.js';
 
 function functionCallParts(response: GenerateContentResponse) {
   const parts = response.candidates?.[0]?.content?.parts;
   return parts?.filter((part) => part.functionCall !== undefined) ?? [];
-}
-
-/** Finish reasons that mean Gemini blocked or filtered the response. */
-const FILTERED_FINISH_REASONS: ReadonlySet<string | undefined> = new Set([
-  'SAFETY',
-  'RECITATION',
-  'BLOCKLIST',
-  'PROHIBITED_CONTENT',
-  'SPII',
-  'IMAGE_SAFETY',
-  'IMAGE_PROHIBITED_CONTENT',
-  'IMAGE_RECITATION',
-]);
-
-function statusForFinishReason(
-  response: GenerateContentResponse,
-  finishReason: string | undefined,
-): ModelOutcomeStatus {
-  if (finishReason === 'STOP') {
-    return functionCallParts(response).length > 0 ? 'tool_calls' : 'success';
-  }
-  if (finishReason === 'MAX_TOKENS') {
-    return 'incomplete';
-  }
-  if (FILTERED_FINISH_REASONS.has(finishReason)) {
-    return 'refused';
-  }
-  return 'unknown';
 }
 
 export const geminiBinding: ProviderBinding<GenerateContentResponse, Content> = {
@@ -99,19 +71,6 @@ export const geminiBinding: ProviderBinding<GenerateContentResponse, Content> = 
     }
     const parts = (content.parts ?? []).filter((part) => part.functionCall === undefined);
     return { ...content, parts: parts.length > 0 ? parts : [{ text: '[response truncated]' }] };
-  },
-
-  classifyOutcome(response): ModelOutcome {
-    const candidate = response.candidates?.[0];
-    if (candidate === undefined) {
-      // A blocked prompt returns no candidates, only promptFeedback.blockReason.
-      const blockReason: string | undefined = response.promptFeedback?.blockReason;
-      return blockReason !== undefined
-        ? { status: 'refused', finishReason: blockReason }
-        : { status: 'unknown', finishReason: undefined };
-    }
-    const finishReason: string | undefined = candidate.finishReason;
-    return { status: statusForFinishReason(response, finishReason), finishReason };
   },
 
   toToolResultMessage(results: ToolResultItem[]) {

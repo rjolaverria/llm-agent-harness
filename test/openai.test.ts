@@ -2,7 +2,7 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 import type OpenAI from 'openai';
 import { z } from 'zod';
 import { openaiBinding, toOpenAITools } from '../src/openai.js';
-import { outcomeOf, runAgent } from '../src/run.js';
+import { runAgent } from '../src/run.js';
 import { tool } from '../src/tool.js';
 
 function completion(message: Record<string, unknown>, finishReason: string): OpenAI.ChatCompletion {
@@ -215,101 +215,6 @@ describe('openaiBinding', () => {
     // user, assistant(tool_calls), tool, assistant(final)
     expect(result.messages).toHaveLength(4);
   });
-});
-
-describe('openaiBinding.classifyOutcome', () => {
-  const refusalResponse = completion(
-    { role: 'assistant', content: null, refusal: "I can't help with that." },
-    'stop',
-  );
-  const refusalWithToolCalls = completion(
-    {
-      role: 'assistant',
-      content: null,
-      refusal: "I can't help with that.",
-      tool_calls: [
-        {
-          id: 'call_1',
-          type: 'function',
-          function: { name: 'get_weather', arguments: '{"location":"SF"}' },
-        },
-      ],
-    },
-    'tool_calls',
-  );
-
-  it.each([
-    ['stop', 'success'],
-    ['tool_calls', 'tool_calls'],
-    ['length', 'incomplete'],
-    ['content_filter', 'refused'],
-    ['function_call', 'unknown'],
-  ] as const)('classifies finish_reason %s as %s', (finishReason, status) => {
-    expect(
-      openaiBinding.classifyOutcome!(completion({ role: 'assistant', content: 'x' }, finishReason)),
-    ).toEqual({ status, finishReason });
-  });
-
-  it('classifies a refusal message as refused even though finish_reason is stop', () => {
-    expect(openaiBinding.classifyOutcome!(refusalResponse)).toEqual({
-      status: 'refused',
-      finishReason: 'stop',
-    });
-  });
-
-  it('treats an empty refusal string as no refusal', () => {
-    const response = completion({ role: 'assistant', content: 'Sunny.', refusal: '' }, 'stop');
-    expect(openaiBinding.classifyOutcome!(response).status).toBe('success');
-  });
-
-  it('classifies empty choices as unknown with no finishReason', () => {
-    const empty = { ...finalResponse, choices: [] } as OpenAI.ChatCompletion;
-    expect(openaiBinding.classifyOutcome!(empty)).toEqual({
-      status: 'unknown',
-      finishReason: undefined,
-    });
-  });
-
-  it('neither extracts nor folds tool_calls on a refusal that carries them', () => {
-    expect(openaiBinding.extractToolCalls(refusalWithToolCalls)).toEqual([]);
-    expect(openaiBinding.toAssistantMessage(refusalWithToolCalls)).toEqual({
-      role: 'assistant',
-      content: '[response truncated]',
-    });
-  });
-
-  it.each([
-    ['success', finalResponse, 'stop'],
-    ['incomplete', lengthWithToolCalls, 'length'],
-    ['refused', contentFilterWithToolCalls, 'content_filter'],
-    ['refused', refusalWithToolCalls, 'tool_calls'],
-  ] as const)(
-    'runs no tools on a %s turn, and outcomeOf reports it from lastResponse',
-    async (status, terminal, finishReason) => {
-      let executed = 0;
-      const weather = tool({
-        name: 'get_weather',
-        description: 'Get weather',
-        schema: z.object({ location: z.string() }),
-        jsonSchema: { type: 'object', properties: { location: { type: 'string' } } },
-        execute: () => {
-          executed++;
-          return '72°F';
-        },
-      });
-      const result = await runAgent({
-        binding: openaiBinding,
-        callModel: () => Promise.resolve(terminal),
-        tools: [weather],
-        initialMessages: [{ role: 'user', content: 'Weather in SF?' }],
-      });
-      expect(executed).toBe(0);
-      expect(result.reason).toBe('done');
-      expect(outcomeOf(openaiBinding, terminal)).toEqual({ status, finishReason });
-      expect(result.lastResponse).toBe(terminal);
-      expect(result.messages).toHaveLength(2);
-    },
-  );
 });
 
 describe('openaiBinding edge cases', () => {
