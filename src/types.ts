@@ -17,31 +17,6 @@ export interface ToolResultItem {
 }
 
 /**
- * How a model response finished, in provider-neutral terms.
- *
- * - `'success'` — the model finished normally with a plain answer.
- * - `'tool_calls'` — the model finished normally by requesting tools.
- * - `'incomplete'` — the model stopped before finishing (e.g. an output-token
- *   limit, a context-window limit, or a paused turn the caller must resume).
- * - `'refused'` — the model refused, or the provider filtered or blocked the
- *   response.
- * - `'unknown'` — any other finish, including values a binding doesn't
- *   recognize yet.
- */
-export type ModelOutcomeStatus = 'success' | 'tool_calls' | 'incomplete' | 'refused' | 'unknown';
-
-/** A response's {@link ModelOutcomeStatus} plus the provider's own finish value, verbatim. */
-export interface ModelOutcome {
-  status: ModelOutcomeStatus;
-  /**
-   * The provider's raw finish value (Anthropic `stop_reason`, OpenAI
-   * `finish_reason`, Gemini `finishReason` or block reason), or `undefined`
-   * when the response carries none.
-   */
-  finishReason: string | undefined;
-}
-
-/**
  * The parts every binding shares. Implementations must be pure:
  * `extractToolCalls` may be called more than once per response.
  */
@@ -49,13 +24,6 @@ export interface ProviderBindingBase<TResponse, TMessage> {
   extractToolCalls(response: TResponse): ToolCallRequest[];
   isDone(response: TResponse): boolean;
   toToolResultMessage(results: ToolResultItem[]): TMessage | TMessage[];
-  /**
-   * Optional, for reporting only. Classify how a response finished; read it
-   * through `outcomeOf(binding, response)`. `runAgent` never calls it, so it
-   * has no effect on which tools run: `extractToolCalls` alone decides that,
-   * and should return no calls for a response whose calls must not run.
-   */
-  classifyOutcome?(response: TResponse): ModelOutcome;
 }
 
 /**
@@ -81,7 +49,7 @@ export interface MultiMessageProviderBinding<TResponse, TMessage> extends Provid
   toAssistantMessages(response: TResponse): TMessage[];
 }
 
-/** Either kind of binding; what `runAgent` and `outcomeOf` accept. */
+/** Either kind of binding; what `runAgent` accepts. */
 export type AnyProviderBinding<TResponse, TMessage> =
   ProviderBinding<TResponse, TMessage> | MultiMessageProviderBinding<TResponse, TMessage>;
 

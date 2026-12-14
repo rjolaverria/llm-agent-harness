@@ -9,20 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **`outcomeOf(binding, response)` tells success apart from truncated and
-  refused answers.** An opt-in reporting helper: pass it
-  `result.lastResponse` and it returns `{ status, finishReason }`, with
-  `'success'`, `'tool_calls'`, `'incomplete'`, `'refused'` or `'unknown'`
-  plus the provider's raw finish value. `runAgent`'s result and control flow
-  are unchanged. Exported from the package root with the `ModelOutcome` and
-  `ModelOutcomeStatus` types.
-- **Optional `ProviderBinding.classifyOutcome(response)`**, read by
-  `outcomeOf`. All three shipped bindings implement it (Anthropic
-  `stop_reason`, OpenAI `finish_reason` and `message.refusal`, Gemini
-  `finishReason` and `promptFeedback.blockReason`). It is for reporting only:
-  `runAgent` never calls it, and `extractToolCalls` still alone decides which
-  calls run. For a binding without it, `outcomeOf` reports `'unknown'`.
-  Existing bindings compile unchanged.
 - **`maxToolRequests` caps the tool requests a run admits.** It is an
   admissions budget: each requested call takes a slot before
   `beforeToolCall` and argument validation, so a blocked or invalid request
@@ -43,30 +29,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   binding.** `openaiResponsesBinding` keeps the transcript as Responses input
   items: each response's output items (reasoning, messages, function calls)
   are replayed in order, results go back as `function_call_output` items
-  matched by `call_id`, and `classifyOutcome` reads `status` and
-  `incomplete_details.reason`. `toOpenAIResponsesTools` maps tools to
+  matched by `call_id`, and only a completed response with no refusal has
+  its function calls run. `toOpenAIResponsesTools` maps tools to
   Responses function tools. The Chat Completions binding is unchanged. A live
   example is in `examples/openai-responses.ts`.
 - **`MultiMessageProviderBinding`, for providers whose response folds into
   several history entries.** It has `toAssistantMessages(response):
 TMessage[]` in place of `toAssistantMessage`; `runAgent` appends the
   messages in order. `ProviderBinding` and its `toAssistantMessage` are
-  unchanged. `runAgent` and `outcomeOf` take either kind, typed as
+  unchanged. `runAgent` takes either kind, typed as
   `AnyProviderBinding`; `ProviderBindingBase` holds the shared methods.
 
 ### Changed
 
+- **The README now says what `reason: 'done'` does and doesn't tell you.**
+  It means the loop stopped because the last turn had no tool calls to run,
+  not that the model succeeded. A short table shows which Anthropic, OpenAI
+  and Gemini fields on `result.lastResponse` tell a normal finish from a
+  cut-off or a refused or blocked answer, and notes that keeping a tool call
+  from running is a decision to make before dispatch.
+- The Anthropic, OpenAI and Gemini examples read those fields, handle each
+  case, and fail unless the answer finished normally.
 - Once `signal` aborts, no queued tool call starts. Each call checks the
   signal before `beforeToolCall`, after it and after validation; a call
   stopped this way gets a non-error "was not run" result, so the transcript
   keeps a result for every call. `onStep`'s `willStop` is `true` for that
   turn.
 - `llm-agent-loop` dependency raised to `^2.1.0`.
-
-### Fixed
-
-- `openaiBinding` no longer extracts or folds `tool_calls` from a response
-  that also carries a `message.refusal`.
 
 ## [0.1.1] - 2026-08-05
 

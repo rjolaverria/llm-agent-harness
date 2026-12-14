@@ -1,7 +1,5 @@
 export type {
   AnyProviderBinding,
-  ModelOutcome,
-  ModelOutcomeStatus,
   MultiMessageProviderBinding,
   ProviderBinding,
   ProviderBindingBase,
@@ -19,7 +17,6 @@ export {
 } from './tool.js';
 export {
   runAgent,
-  outcomeOf,
   type AgentStep,
   type BeforeToolCallOutcome,
   type RunAgentOptions,

@@ -2,7 +2,7 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 import type OpenAI from 'openai';
 import { z } from 'zod';
 import { openaiResponsesBinding, toOpenAIResponsesTools } from '../src/openai-responses.js';
-import { outcomeOf, runAgent } from '../src/run.js';
+import { runAgent } from '../src/run.js';
 import { tool } from '../src/tool.js';
 
 type Response = OpenAI.Responses.Response;
@@ -180,55 +180,42 @@ describe('openaiResponsesBinding', () => {
   });
 });
 
-describe('openaiResponsesBinding.classifyOutcome', () => {
+describe('openaiResponsesBinding finish gates', () => {
+  const call = functionCall('1', 'x', '{}');
   it.each([
-    ['a plain answer', finalAnswer, { status: 'success', finishReason: 'completed' }],
-    ['function calls', parallelCalls, { status: 'tool_calls', finishReason: 'completed' }],
+    ['a plain answer', finalAnswer, true, 0],
+    ['function calls', parallelCalls, false, 2],
+    ['a refusal part', response([refusalMessage]), false, 0],
+    ['a refusal next to function calls', response([refusalMessage, call]), false, 0],
     [
-      'a refusal part',
-      response([refusalMessage]),
-      { status: 'refused', finishReason: 'completed' },
+      'an output-token cutoff with a call',
+      response([message('cut'), call], 'incomplete', 'max_output_tokens'),
+      false,
+      0,
     ],
-    [
-      'a refusal next to function calls',
-      response([refusalMessage, functionCall('1', 'x', '{}')]),
-      { status: 'refused', finishReason: 'completed' },
-    ],
-    [
-      'an output-token cutoff',
-      response([message('cut')], 'incomplete', 'max_output_tokens'),
-      { status: 'incomplete', finishReason: 'max_output_tokens' },
-    ],
-    [
-      'a content-filter cutoff',
-      response([], 'incomplete', 'content_filter'),
-      { status: 'refused', finishReason: 'content_filter' },
-    ],
-    [
-      'an incomplete response with no reason',
-      response([], 'incomplete'),
-      { status: 'incomplete', finishReason: 'incomplete' },
-    ],
-    ['a failed response', response([], 'failed'), { status: 'unknown', finishReason: 'failed' }],
-    [
-      'a background response still in progress',
-      response([], 'in_progress'),
-      { status: 'unknown', finishReason: 'in_progress' },
-    ],
+    ['a content-filter cutoff', response([call], 'incomplete', 'content_filter'), false, 0],
+    ['an incomplete response with no reason', response([call], 'incomplete'), false, 0],
+    ['a failed response with a call', response([call], 'failed'), false, 0],
+    ['a failed response with text', response([message('x')], 'failed'), false, 0],
+    ['a background response still in progress', response([call], 'in_progress'), false, 0],
     [
       'a response with no status',
-      { ...response([]), status: undefined } as Response,
-      { status: 'unknown', finishReason: undefined },
+      { ...response([message('x')]), status: undefined } as Response,
+      false,
+      0,
     ],
-  ])('classifies %s', (_label, r, expected) => {
-    expect(openaiResponsesBinding.classifyOutcome!(r)).toEqual(expected);
+  ])('for %s, isDone is %s and %i calls are extracted', (_label, r, done, calls) => {
+    expect(openaiResponsesBinding.isDone(r)).toBe(done);
+    expect(openaiResponsesBinding.extractToolCalls(r)).toHaveLength(calls);
   });
 
-  it('counts a refusal part even when the message also has text', () => {
+  it('treats a refusal part as a refusal even when the message also has text', () => {
     const mixed = response([
       { ...refusalMessage, content: [message('Sure.').content[0], refusalMessage.content[0]] },
+      call,
     ]);
-    expect(openaiResponsesBinding.classifyOutcome!(mixed).status).toBe('refused');
+    expect(openaiResponsesBinding.isDone(mixed)).toBe(false);
+    expect(openaiResponsesBinding.extractToolCalls(mixed)).toEqual([]);
   });
 });
 
@@ -257,10 +244,6 @@ describe('openaiResponsesBinding with runAgent', () => {
     });
     expect(result.reason).toBe('done');
     expect(result.lastResponse).toBe(finalAnswer);
-    expect(outcomeOf(openaiResponsesBinding, finalAnswer)).toEqual({
-      status: 'success',
-      finishReason: 'completed',
-    });
     expect(seen[1]).toEqual([
       { role: 'user', content: 'Weather in SF and NYC?' },
       reasoning,
@@ -289,10 +272,6 @@ describe('openaiResponsesBinding with runAgent', () => {
     });
     expect(ran).toBe(0);
     expect(result.reason).toBe('done');
-    expect(outcomeOf(openaiResponsesBinding, cut)).toEqual({
-      status: 'incomplete',
-      finishReason: 'max_output_tokens',
-    });
     // The reasoning item went with its cut-off call, so the history can be resumed.
     expect(result.messages).toEqual([{ role: 'user', content: 'hi' }]);
   });

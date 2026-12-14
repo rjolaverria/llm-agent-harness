@@ -2,7 +2,7 @@
 // peer dependency). Copy it and own it if you prefer. For Chat Completions,
 // use ./openai.ts instead.
 import type OpenAI from 'openai';
-import type { ModelOutcome, MultiMessageProviderBinding, ToolResultItem } from './types.js';
+import type { MultiMessageProviderBinding, ToolResultItem } from './types.js';
 import type { AnyToolDefinition } from './tool.js';
 
 type Response = OpenAI.Responses.Response;
@@ -30,33 +30,16 @@ function hasRefusal(response: Response): boolean {
   );
 }
 
-/** How a Responses API response finished. */
-function classifyOutcome(response: Response): ModelOutcome {
-  const status = response.status;
-  if (status === 'incomplete') {
-    const reason = response.incomplete_details?.reason;
-    return {
-      status: reason === 'content_filter' ? 'refused' : 'incomplete',
-      finishReason: reason ?? status,
-    };
-  }
-  if (status !== 'completed') {
-    return { status: 'unknown', finishReason: status };
-  }
-  if (hasRefusal(response)) {
-    return { status: 'refused', finishReason: status };
-  }
-  if (response.output.some(isFunctionCall)) {
-    return { status: 'tool_calls', finishReason: status };
-  }
-  return { status: 'success', finishReason: status };
+/** Whether a response completed normally: not cut off, failed or refused. */
+function completedNormally(response: Response): boolean {
+  return response.status === 'completed' && !hasRefusal(response);
 }
 
 export const openaiResponsesBinding: MultiMessageProviderBinding<Response, InputItem> = {
   extractToolCalls(response) {
     // Only a completed response guarantees complete function_call items; an
     // incomplete or refused one can carry calls that are cut off or unsafe.
-    if (classifyOutcome(response).status !== 'tool_calls') {
+    if (!completedNormally(response)) {
       return [];
     }
     // Results go back by call_id, not by the item's own id.
@@ -68,7 +51,7 @@ export const openaiResponsesBinding: MultiMessageProviderBinding<Response, Input
   },
 
   isDone(response) {
-    return classifyOutcome(response).status === 'success';
+    return completedNormally(response) && !response.output.some(isFunctionCall);
   },
 
   toAssistantMessages(response) {
@@ -78,7 +61,7 @@ export const openaiResponsesBinding: MultiMessageProviderBinding<Response, Input
     // the same gate extractToolCalls uses, because the API rejects a
     // function_call with no matching function_call_output. Custom-tool calls
     // are never run by the harness, so they are dropped for the same reason.
-    const runsTools = classifyOutcome(response).status === 'tool_calls';
+    const runsTools = completedNormally(response);
     const output = response.output;
     const keep = output.map(
       (item) => item.type !== 'custom_tool_call' && (runsTools || !isFunctionCall(item)),
@@ -95,8 +78,6 @@ export const openaiResponsesBinding: MultiMessageProviderBinding<Response, Input
     // declare a wider `status` union than their input counterparts.
     return output.filter((_item, i) => keep[i]) as InputItem[];
   },
-
-  classifyOutcome,
 
   toToolResultMessage(results: ToolResultItem[]) {
     // The Responses API has no error flag; the output text carries the error message.

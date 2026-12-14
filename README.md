@@ -122,9 +122,6 @@ interface ProviderBinding<TResponse, TMessage> {
 
   /** Format executed-tool results for the next request. */
   toToolResultMessage(results: ToolResultItem[]): TMessage | TMessage[];
-
-  /** Optional: how this response finished (success, incomplete, refused, ...). */
-  classifyOutcome?(response: TResponse): ModelOutcome;
 }
 ```
 
@@ -132,9 +129,6 @@ interface ProviderBinding<TResponse, TMessage> {
 is provider-parsed — a binding decodes JSON-string arguments (OpenAI does
 this) before handing them to you. `ToolResultItem` is
 `{ toolCallId, toolName, result: string, isError: boolean }`.
-`classifyOutcome` is for reporting only and never changes which tools run;
-see [Model outcomes](#model-outcomes) below. Leave it out and `outcomeOf`
-reports `'unknown'`.
 
 Some providers keep history as one entry per output item, so a response
 doesn't fold into a single assistant message. For those, implement
@@ -144,14 +138,14 @@ doesn't fold into a single assistant message. For those, implement
 separate hook rather than a wider return type, so an existing binding, and
 any code that calls its `toAssistantMessage`, is untouched, and a provider
 whose single message is itself an array is never mistaken for a list.
-`runAgent` and `outcomeOf` accept either kind (`AnyProviderBinding`).
+`runAgent` accepts either kind (`AnyProviderBinding`).
 
 Here is the entire shipped Anthropic binding, `src/anthropic.ts`, unabridged —
-about 70 lines once you strip comments:
+about 50 lines once you strip comments:
 
 ```ts
 import type Anthropic from '@anthropic-ai/sdk';
-import type { ModelOutcome, ProviderBinding, ToolResultItem } from './types.js';
+import type { ProviderBinding, ToolResultItem } from './types.js';
 import type { AnyToolDefinition } from './tool.js';
 
 export const anthropicBinding: ProviderBinding<Anthropic.Message, Anthropic.MessageParam> = {
@@ -176,25 +170,6 @@ export const anthropicBinding: ProviderBinding<Anthropic.Message, Anthropic.Mess
     const safeContent =
       content.length > 0 ? content : [{ type: 'text' as const, text: '[response truncated]' }];
     return { role: 'assistant', content: safeContent };
-  },
-
-  classifyOutcome(response): ModelOutcome {
-    const finishReason = response.stop_reason ?? undefined;
-    switch (response.stop_reason) {
-      case 'end_turn':
-      case 'stop_sequence':
-        return { status: 'success', finishReason };
-      case 'tool_use':
-        return { status: 'tool_calls', finishReason };
-      case 'max_tokens':
-      case 'model_context_window_exceeded':
-      case 'pause_turn':
-        return { status: 'incomplete', finishReason };
-      case 'refusal':
-        return { status: 'refused', finishReason };
-      default:
-        return { status: 'unknown', finishReason };
-    }
   },
 
   toToolResultMessage(results: ToolResultItem[]) {
@@ -248,13 +223,6 @@ response.content }`. On a normal `tool_use` turn every block (text and
   only `tool_use` blocks), a minimal placeholder text block is folded
   instead of empty content, since Anthropic rejects empty content — and
   empty/whitespace-only text blocks — on replay.
-- **`classifyOutcome`** — maps `stop_reason` onto the harness's five outcome
-  statuses so a caller can tell a real answer from a truncated or refused
-  one without reading provider fields. `stop_sequence` counts as success
-  (you asked for it); `pause_turn` counts as incomplete (send the response
-  back to let the model continue); any value the SDK adds later falls
-  through to `'unknown'`. The raw `stop_reason` rides along as
-  `finishReason`.
 - **`toToolResultMessage`** — Anthropic wants tool results back as a single
   `user` message containing one `tool_result` content block per call, each
   tagged with the `tool_use_id` it answers and an optional `is_error` flag.
@@ -393,70 +361,26 @@ special-case "the last response isn't in the array yet."
 - `'error'` — `retry` returned `'stop'` for a `callModel` rejection. This is
   the only path that produces `'error'`.
 
-To find out how `lastResponse` finished, see the next section.
+#### `'done'` is why the loop stopped, not whether the model succeeded
 
-#### Model outcomes
+`'done'` means the last turn had no tool calls to run. A normal answer, an
+answer cut off at the token limit and a refused or blocked answer all end the
+run that way. To tell them apart, read `result.lastResponse` with your
+provider's own fields:
 
-`reason: 'done'` only says the run stopped because the model stopped asking
-for tools. To find out _why_ the model stopped, and tell a real answer from
-one that was cut off or refused, pass `lastResponse` to the opt-in
-`outcomeOf` helper:
+| Provider           | Normal finish                                      | Cut off                                                                    | Refused or blocked                                                                                           |
+| ------------------ | -------------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Anthropic          | `stop_reason` `end_turn` or `stop_sequence`        | `stop_reason` `max_tokens` or `model_context_window_exceeded`              | `stop_reason` `refusal`                                                                                      |
+| OpenAI (Chat)      | `finish_reason` `stop` and no `message.refusal`    | `finish_reason` `length`                                                   | `message.refusal` set, or `finish_reason` `content_filter`                                                   |
+| OpenAI (Responses) | `status` `completed` and no `refusal` content part | `status` `incomplete` with `incomplete_details.reason` `max_output_tokens` | a `refusal` content part, or `incomplete_details.reason` `content_filter`                                    |
+| Gemini             | `finishReason` `STOP`                              | `finishReason` `MAX_TOKENS`                                                | `finishReason` such as `SAFETY` or `PROHIBITED_CONTENT`, or no candidates and a `promptFeedback.blockReason` |
 
-```ts
-import { outcomeOf, runAgent } from 'llm-agent-harness';
+Each script in [`examples/`](examples) handles all three cases this way.
 
-const result = await runAgent({ binding: anthropicBinding, callModel, tools, initialMessages });
-
-if (result.lastResponse !== undefined) {
-  const outcome = outcomeOf(anthropicBinding, result.lastResponse);
-  if (outcome.status !== 'success') {
-    // Truncated, refused/filtered, or something unrecognized. Decide here
-    // whether to show the partial answer, retry, or continue. The provider's
-    // own value is in outcome.finishReason.
-  }
-}
-```
-
-`outcomeOf` returns `{ status, finishReason }`. `finishReason` is the
-provider's raw value, verbatim. `status` is one of:
-
-| `status`       | Meaning                                                                                   |
-| -------------- | ----------------------------------------------------------------------------------------- |
-| `'success'`    | The model finished normally with a plain answer.                                          |
-| `'tool_calls'` | The model finished normally by requesting tools (seen with `max_turns` or an early stop). |
-| `'incomplete'` | The model stopped before finishing: output-token or context-window limit, paused turn.    |
-| `'refused'`    | The model refused, or the provider filtered or blocked the response.                      |
-| `'unknown'`    | Anything else, including finish values the binding doesn't recognize yet.                 |
-
-How the shipped bindings map provider values:
-
-|                | Anthropic `stop_reason`                                     | OpenAI `finish_reason`                                 | Gemini `finishReason`                                                                                                                                                                             |
-| -------------- | ----------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `'success'`    | `end_turn`, `stop_sequence`                                 | `stop`                                                 | `STOP` with no `functionCall` parts                                                                                                                                                               |
-| `'tool_calls'` | `tool_use`                                                  | `tool_calls`                                           | `STOP` with `functionCall` parts                                                                                                                                                                  |
-| `'incomplete'` | `max_tokens`, `model_context_window_exceeded`, `pause_turn` | `length`                                               | `MAX_TOKENS`                                                                                                                                                                                      |
-| `'refused'`    | `refusal`                                                   | `content_filter`, or any finish with `message.refusal` | `SAFETY`, `RECITATION`, `BLOCKLIST`, `PROHIBITED_CONTENT`, `SPII`, `IMAGE_SAFETY`, `IMAGE_PROHIBITED_CONTENT`, `IMAGE_RECITATION`; a blocked prompt (`promptFeedback.blockReason`, no candidates) |
-| `'unknown'`    | anything else                                               | anything else (e.g. `function_call`), or no choice     | anything else (e.g. `MALFORMED_FUNCTION_CALL`, `OTHER`)                                                                                                                                           |
-
-The Responses binding reads `status` and `incomplete_details.reason`
-instead: `completed` is `'success'`, or `'tool_calls'` when the output has
-`function_call` items, or `'refused'` when an output message has a `refusal`
-part; `incomplete` with `max_output_tokens` (or no reason) is `'incomplete'`;
-`incomplete` with `content_filter` is `'refused'`; anything else (`failed`,
-`cancelled`, `in_progress`, `queued`) is `'unknown'`. `finishReason` is the
-incomplete reason when there is one, otherwise `status`.
-
-**Reporting only.** `runAgent` never calls `classifyOutcome`, and its result
-and control flow are the same with or without it. `extractToolCalls` is the
-one place that decides which calls are eligible to run, so a binding that
-must not run the calls on a truncated or refused response returns none from
-`extractToolCalls`, and drops them in `toAssistantMessage` so the transcript
-stays valid for the next request. The shipped bindings do both.
-
-For a binding without `classifyOutcome`, `outcomeOf` returns
-`{ status: 'unknown', finishReason: undefined }` for every response; it
-doesn't guess from `isDone` or `extractToolCalls`. `outcomeOf` works on any
-response, so you can also call it inside `onStep`.
+Reading `lastResponse` after the run is for reporting. If your app must keep
+a tool call from running, decide before dispatch: in `beforeToolCall`, or in
+your binding's `extractToolCalls` (the shipped bindings already return no
+calls from an abnormal finish).
 
 ### `tool(def)`
 
