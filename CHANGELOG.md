@@ -7,28 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- **`outcomeOf(binding, response)` tells success apart from truncated and
-  refused answers.** An opt-in reporting helper: pass it
-  `result.lastResponse` and it returns `{ status, finishReason }`, with
-  `'success'`, `'tool_calls'`, `'incomplete'`, `'refused'` or `'unknown'`
-  plus the provider's raw finish value. `runAgent`'s result and control flow
-  are unchanged. Exported from the package root with the `ModelOutcome` and
-  `ModelOutcomeStatus` types.
-- **Optional `ProviderBinding.classifyOutcome(response)`**, read by
-  `outcomeOf`. All three shipped bindings implement it (Anthropic
-  `stop_reason`, OpenAI `finish_reason` and `message.refusal`, Gemini
-  `finishReason` and `promptFeedback.blockReason`). It is for reporting only:
-  `runAgent` never calls it, and `extractToolCalls` still alone decides which
-  calls run. For a binding without it, `outcomeOf` reports `'unknown'`.
-  Existing bindings compile unchanged.
-
-### Fixed
-
-- `openaiBinding` no longer extracts or folds `tool_calls` from a response
-  that also carries a `message.refusal`.
-
 ## [0.1.1] - 2026-08-05
 
 Documentation-only release. The published artifact (`dist/`) is byte-identical

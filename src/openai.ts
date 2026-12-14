@@ -1,7 +1,7 @@
 // Reference binding for the openai package, Chat Completions API
 // (type-only optional peer dependency). Copy it and own it if you prefer.
 import type OpenAI from 'openai';
-import type { ModelOutcome, ProviderBinding, ToolResultItem } from './types.js';
+import type { ProviderBinding, ToolResultItem } from './types.js';
 import type { AnyToolDefinition } from './tool.js';
 
 /** JSON-parse tool arguments; on failure return the raw string so schema validation rejects it visibly. */
@@ -25,44 +25,18 @@ function isFunctionToolCall(
   return call.type === 'function';
 }
 
-/** How a Chat Completions response finished. */
-function classifyOutcome(response: OpenAI.ChatCompletion): ModelOutcome {
-  const choice = response.choices[0];
-  if (choice === undefined) {
-    return { status: 'unknown', finishReason: undefined };
-  }
-  const finishReason = choice.finish_reason;
-  // A refusal arrives as finish_reason 'stop' with message.refusal set.
-  if (choice.message.refusal) {
-    return { status: 'refused', finishReason };
-  }
-  switch (finishReason) {
-    case 'stop':
-      return { status: 'success', finishReason };
-    case 'tool_calls':
-      return { status: 'tool_calls', finishReason };
-    case 'length':
-      return { status: 'incomplete', finishReason };
-    case 'content_filter':
-      return { status: 'refused', finishReason };
-    default:
-      return { status: 'unknown', finishReason };
-  }
-}
-
 export const openaiBinding: ProviderBinding<
   OpenAI.ChatCompletion,
   OpenAI.ChatCompletionMessageParam
 > = {
   extractToolCalls(response) {
-    // Only a finish_reason of 'tool_calls' (without a refusal) guarantees a
-    // well-formed, complete set of tool_calls. Other finishes (e.g. 'length',
-    // 'content_filter', a refusal) can still carry tool_calls that are
-    // incomplete or unsafe to run.
-    if (classifyOutcome(response).status !== 'tool_calls') {
+    // Only a finish_reason of 'tool_calls' guarantees a well-formed, complete
+    // set of tool_calls. Other finish reasons (e.g. 'length', 'content_filter')
+    // can still carry tool_calls that are incomplete or unsafe to run.
+    if (response.choices[0]?.finish_reason !== 'tool_calls') {
       return [];
     }
-    // classifyOutcome only returns 'tool_calls' when the first choice exists.
+    // The finish_reason check above guarantees the first choice exists.
     const toolCalls = response.choices[0].message.tool_calls?.filter(isFunctionToolCall) ?? [];
     return toolCalls.map((call) => ({
       toolCallId: call.id,
@@ -77,14 +51,14 @@ export const openaiBinding: ProviderBinding<
 
   toAssistantMessage(response) {
     const message = response.choices[0]?.message;
-    // Only fold tool_calls on a normal tool-call finish — the same
+    // Only fold tool_calls when finish_reason === 'tool_calls' — the same
     // gate extractToolCalls uses — and, within that, only function-type
     // calls, matching what executeToolCall actually runs. Any tool_calls
     // present on an abnormal finish (or a custom-tool call) were never
     // extracted/executed, so echoing them here would leave an unanswered
     // tool_call_id in the transcript and make the next API request invalid.
     const functionToolCalls =
-      classifyOutcome(response).status === 'tool_calls'
+      response.choices[0]?.finish_reason === 'tool_calls'
         ? (message.tool_calls?.filter(isFunctionToolCall) ?? [])
         : [];
     const hasToolCalls = functionToolCalls.length > 0;
@@ -102,8 +76,6 @@ export const openaiBinding: ProviderBinding<
       ...(hasToolCalls ? { tool_calls: functionToolCalls } : {}),
     };
   },
-
-  classifyOutcome,
 
   toToolResultMessage(results: ToolResultItem[]) {
     // OpenAI has no is_error flag; the result text itself carries the error message.
