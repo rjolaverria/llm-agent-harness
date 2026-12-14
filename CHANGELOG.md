@@ -25,6 +25,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`result.toolCallsDispatched` and `step.toolCallsDispatched`** count the
   tool calls whose `execute` actually ran, next to `toolCallsMade`, which
   counts what the model requested.
+- **`llm-agent-harness/openai-responses`: a native OpenAI Responses API
+  binding.** `openaiResponsesBinding` keeps the transcript as Responses input
+  items: each response's output items (reasoning, messages, function calls)
+  are replayed in order, results go back as `function_call_output` items
+  matched by `call_id`, and only a completed response with no refusal has
+  its function calls run. `toOpenAIResponsesTools` maps tools to
+  Responses function tools. The Chat Completions binding is unchanged. A live
+  example is in `examples/openai-responses.ts`.
+- **`MultiMessageProviderBinding`, for providers whose response folds into
+  several history entries.** It has `toAssistantMessages(response):
+TMessage[]` in place of `toAssistantMessage`; `runAgent` appends the
+  messages in order. `ProviderBinding` and its `toAssistantMessage` are
+  unchanged. `runAgent` takes either kind, typed as
+  `AnyProviderBinding`; `ProviderBindingBase` holds the shared methods.
 
 ### Changed
 

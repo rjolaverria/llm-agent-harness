@@ -1,4 +1,12 @@
-export type { ProviderBinding, ToolCallRequest, ToolContext, ToolResultItem } from './types.js';
+export type {
+  AnyProviderBinding,
+  MultiMessageProviderBinding,
+  ProviderBinding,
+  ProviderBindingBase,
+  ToolCallRequest,
+  ToolContext,
+  ToolResultItem,
+} from './types.js';
 export {
   tool,
   validateToolArgs,
