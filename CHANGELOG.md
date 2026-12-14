@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`maxToolRequests` caps the tool requests a run admits.** It is an
+  admissions budget: each requested call takes a slot before
+  `beforeToolCall` and argument validation, so a blocked or invalid request
+  uses budget even though its `execute` never starts. Requests are admitted
+  in the model's order before any call starts; one over the budget is not run
+  and gets a non-error result saying so, which keeps the transcript valid.
+  What to do next is up to the caller. Default: no limit.
+- **`toolConcurrency` caps how many tool calls of a turn run at once.** Calls
+  start in the model's order and results keep it; `1` runs them one at a
+  time. With a limit, a throwing `beforeToolCall` or validator stops further
+  calls from starting and the run rejects once the running ones settle.
+  Default: no limit, which starts every call at once and rejects at the
+  first throw, as before.
+- **`result.toolCallsDispatched` and `step.toolCallsDispatched`** count the
+  tool calls whose `execute` actually ran, next to `toolCallsMade`, which
+  counts what the model requested.
+
 ### Changed
 
 - **The README now says what `reason: 'done'` does and doesn't tell you.**
@@ -17,6 +36,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from running is a decision to make before dispatch.
 - The Anthropic, OpenAI and Gemini examples read those fields, handle each
   case, and fail unless the answer finished normally.
+- Once `signal` aborts, no queued tool call starts. Each call checks the
+  signal before `beforeToolCall`, after it and after validation; a call
+  stopped this way gets a non-error "was not run" result, so the transcript
+  keeps a result for every call. `onStep`'s `willStop` is `true` for that
+  turn.
+- `llm-agent-loop` dependency raised to `^2.1.0`.
 
 ## [0.1.1] - 2026-08-05
 
