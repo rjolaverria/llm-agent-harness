@@ -19,6 +19,37 @@ const weather = tool({
   execute: ({ location }) => `The weather in ${location} is sunny and 72°F.`,
 });
 
+type Finish =
+  | { kind: 'finished' }
+  | { kind: 'cut_off'; detail: string }
+  | { kind: 'refused'; detail: string }
+  | { kind: 'other'; detail: string };
+
+// How the model's last turn ended, read from the Chat Completions fields.
+// `result.reason === 'done'` only says why the loop stopped (no tool calls
+// left to run); a truncated or refused answer stops the loop the same way.
+function finishOf(response: OpenAI.ChatCompletion | undefined): Finish {
+  const choice = response?.choices[0];
+  if (choice === undefined) {
+    return { kind: 'other', detail: 'no choices' };
+  }
+  // A refusal arrives as finish_reason 'stop' with message.refusal set, so
+  // check it before the finish reason.
+  if (choice.message.refusal) {
+    return { kind: 'refused', detail: choice.message.refusal };
+  }
+  switch (choice.finish_reason) {
+    case 'stop':
+      return { kind: 'finished' };
+    case 'length':
+      return { kind: 'cut_off', detail: choice.finish_reason };
+    case 'content_filter':
+      return { kind: 'refused', detail: choice.finish_reason };
+    default:
+      return { kind: 'other', detail: choice.finish_reason };
+  }
+}
+
 async function main() {
   const client = new OpenAI();
 
@@ -37,14 +68,28 @@ async function main() {
   console.log('reason:', result.reason);
   console.log('turns:', result.turns);
 
-  const last = result.messages[result.messages.length - 1];
-  console.log('final text:', last?.content);
+  const finish = finishOf(result.lastResponse);
+  switch (finish.kind) {
+    case 'finished':
+      console.log('final text:', result.lastResponse?.choices[0]?.message.content);
+      break;
+    case 'cut_off':
+      console.warn(`the answer was cut off (${finish.detail}); raise the token limit or continue`);
+      break;
+    case 'refused':
+      console.warn(`the model declined or the answer was filtered (${finish.detail})`);
+      break;
+    case 'other':
+      console.warn(`the model stopped for another reason (${finish.detail})`);
+      break;
+  }
 
   // A smoke test that never calls the tool proves nothing about the tool
-  // loop — fail loudly instead of exiting 0 on a no-op run.
-  if (result.reason !== 'done' || result.toolCallsMade === 0) {
+  // loop, and a cut-off or refused answer is not a pass either — fail loudly
+  // instead of exiting 0.
+  if (result.reason !== 'done' || result.toolCallsMade === 0 || finish.kind !== 'finished') {
     throw new Error(
-      `expected the loop to finish 'done' having made at least one tool call, got reason=${result.reason} toolCallsMade=${result.toolCallsMade}`,
+      `expected a normal finish after at least one tool call, got reason=${result.reason} toolCallsMade=${result.toolCallsMade} finish=${finish.kind}`,
     );
   }
 }

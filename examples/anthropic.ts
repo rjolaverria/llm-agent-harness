@@ -20,6 +20,32 @@ const weather = tool({
   execute: ({ location }) => `The weather in ${location} is sunny and 72°F.`,
 });
 
+type Finish =
+  | { kind: 'finished' }
+  | { kind: 'cut_off'; detail: string }
+  | { kind: 'refused'; detail: string }
+  | { kind: 'other'; detail: string };
+
+// How the model's last turn ended, read from Anthropic's own stop_reason.
+// `result.reason === 'done'` only says why the loop stopped (no tool calls
+// left to run); a truncated or refused answer stops the loop the same way.
+function finishOf(response: Anthropic.Message | undefined): Finish {
+  switch (response?.stop_reason) {
+    case 'end_turn':
+    case 'stop_sequence':
+      return { kind: 'finished' };
+    case 'max_tokens':
+    case 'model_context_window_exceeded':
+      return { kind: 'cut_off', detail: response.stop_reason };
+    case 'refusal':
+      return { kind: 'refused', detail: response.stop_reason };
+    default:
+      // e.g. 'pause_turn': a server tool paused the turn and the app should
+      // send the response back to let the model continue.
+      return { kind: 'other', detail: String(response?.stop_reason) };
+  }
+}
+
 async function main() {
   const client = new Anthropic();
 
@@ -39,18 +65,30 @@ async function main() {
   console.log('reason:', result.reason);
   console.log('turns:', result.turns);
 
-  const last = result.messages[result.messages.length - 1];
-  const textBlock =
-    last && Array.isArray(last.content)
-      ? last.content.find((block) => block.type === 'text')
-      : undefined;
-  console.log('final text:', textBlock?.text ?? last?.content);
+  const finish = finishOf(result.lastResponse);
+  switch (finish.kind) {
+    case 'finished': {
+      const textBlock = result.lastResponse?.content.find((block) => block.type === 'text');
+      console.log('final text:', textBlock?.text);
+      break;
+    }
+    case 'cut_off':
+      console.warn(`the answer was cut off (${finish.detail}); raise max_tokens or continue`);
+      break;
+    case 'refused':
+      console.warn(`the model declined to answer (${finish.detail})`);
+      break;
+    case 'other':
+      console.warn(`the model stopped for another reason (${finish.detail})`);
+      break;
+  }
 
   // A smoke test that never calls the tool proves nothing about the tool
-  // loop — fail loudly instead of exiting 0 on a no-op run.
-  if (result.reason !== 'done' || result.toolCallsMade === 0) {
+  // loop, and a cut-off or refused answer is not a pass either — fail loudly
+  // instead of exiting 0.
+  if (result.reason !== 'done' || result.toolCallsMade === 0 || finish.kind !== 'finished') {
     throw new Error(
-      `expected the loop to finish 'done' having made at least one tool call, got reason=${result.reason} toolCallsMade=${result.toolCallsMade}`,
+      `expected a normal finish after at least one tool call, got reason=${result.reason} toolCallsMade=${result.toolCallsMade} finish=${finish.kind}`,
     );
   }
 }
