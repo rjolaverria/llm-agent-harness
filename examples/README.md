@@ -33,8 +33,11 @@ npx tsx examples/openai.ts
 npx tsx examples/gemini.ts
 ```
 
-Each script prints the run's stop `reason`, the number of model `turns`, and
-the final text response.
+Each script prints the run's stop `reason` and the number of model `turns`,
+then reads `result.lastResponse` with the provider's own fields to tell a
+normal finish from a cut-off or a refused or blocked answer. It prints the
+final text on a normal finish, and fails unless the tool ran and the answer
+finished normally.
 
 ## Typechecking
 

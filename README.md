@@ -337,6 +337,26 @@ special-case "the last response isn't in the array yet."
 - `'error'` — `retry` returned `'stop'` for a `callModel` rejection. This is
   the only path that produces `'error'`.
 
+#### `'done'` is why the loop stopped, not whether the model succeeded
+
+`'done'` means the last turn had no tool calls to run. A normal answer, an
+answer cut off at the token limit and a refused or blocked answer all end the
+run that way. To tell them apart, read `result.lastResponse` with your
+provider's own fields:
+
+| Provider      | Normal finish                                   | Cut off                                                       | Refused or blocked                                                                                           |
+| ------------- | ----------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Anthropic     | `stop_reason` `end_turn` or `stop_sequence`     | `stop_reason` `max_tokens` or `model_context_window_exceeded` | `stop_reason` `refusal`                                                                                      |
+| OpenAI (Chat) | `finish_reason` `stop` and no `message.refusal` | `finish_reason` `length`                                      | `message.refusal` set, or `finish_reason` `content_filter`                                                   |
+| Gemini        | `finishReason` `STOP`                           | `finishReason` `MAX_TOKENS`                                   | `finishReason` such as `SAFETY` or `PROHIBITED_CONTENT`, or no candidates and a `promptFeedback.blockReason` |
+
+Each script in [`examples/`](examples) handles all three cases this way.
+
+Reading `lastResponse` after the run is for reporting. If your app must keep
+a tool call from running, decide before dispatch: in `beforeToolCall`, or in
+your binding's `extractToolCalls` (the shipped bindings already return no
+calls from an abnormal finish).
+
 ### `tool(def)`
 
 ```ts

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The README now says what `reason: 'done'` does and doesn't tell you.**
+  It means the loop stopped because the last turn had no tool calls to run,
+  not that the model succeeded. A short table shows which Anthropic, OpenAI
+  and Gemini fields on `result.lastResponse` tell a normal finish from a
+  cut-off or a refused or blocked answer, and notes that keeping a tool call
+  from running is a decision to make before dispatch.
+- The Anthropic, OpenAI and Gemini examples read those fields, handle each
+  case, and fail unless the answer finished normally.
+
 ## [0.1.1] - 2026-08-05
 
 Documentation-only release. The published artifact (`dist/`) is byte-identical

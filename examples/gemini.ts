@@ -11,7 +11,7 @@
 //
 // Requires: GEMINI_API_KEY (or GOOGLE_API_KEY)
 // Run: npx tsx examples/gemini.ts
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, type GenerateContentResponse } from '@google/genai';
 import { z } from 'zod';
 import { runAgent, tool } from '../src/index.js';
 import { geminiBinding, toGeminiTools } from '../src/gemini.js';
@@ -24,6 +24,48 @@ const weather = tool({
   jsonSchema: z.toJSONSchema(weatherSchema),
   execute: ({ location }) => `The weather in ${location} is sunny and 72°F.`,
 });
+
+type Finish =
+  | { kind: 'finished' }
+  | { kind: 'cut_off'; detail: string }
+  | { kind: 'refused'; detail: string }
+  | { kind: 'other'; detail: string };
+
+/** Finish reasons that mean Gemini blocked or filtered the answer. */
+const BLOCKED_FINISH_REASONS: ReadonlySet<string> = new Set([
+  'SAFETY',
+  'RECITATION',
+  'BLOCKLIST',
+  'PROHIBITED_CONTENT',
+  'SPII',
+  'IMAGE_SAFETY',
+  'IMAGE_PROHIBITED_CONTENT',
+]);
+
+// How the model's last turn ended, read from Gemini's own fields.
+// `result.reason === 'done'` only says why the loop stopped (no tool calls
+// left to run); a truncated or blocked answer stops the loop the same way.
+function finishOf(response: GenerateContentResponse | undefined): Finish {
+  const candidate = response?.candidates?.[0];
+  if (candidate === undefined) {
+    // A blocked prompt comes back with no candidates, only a block reason.
+    const blockReason: string | undefined = response?.promptFeedback?.blockReason;
+    return blockReason !== undefined
+      ? { kind: 'refused', detail: `prompt blocked: ${blockReason}` }
+      : { kind: 'other', detail: 'no candidates' };
+  }
+  const finishReason: string | undefined = candidate.finishReason;
+  if (finishReason === 'STOP') {
+    return { kind: 'finished' };
+  }
+  if (finishReason === 'MAX_TOKENS') {
+    return { kind: 'cut_off', detail: finishReason };
+  }
+  if (finishReason !== undefined && BLOCKED_FINISH_REASONS.has(finishReason)) {
+    return { kind: 'refused', detail: finishReason };
+  }
+  return { kind: 'other', detail: String(finishReason) };
+}
 
 async function main() {
   // The no-arg `new GoogleGenAI()` form only console.warns when no API key is
@@ -56,15 +98,28 @@ async function main() {
   console.log('reason:', result.reason);
   console.log('turns:', result.turns);
 
-  const last = result.messages[result.messages.length - 1];
-  const textPart = last?.parts?.find((part) => part.text !== undefined);
-  console.log('final text:', textPart?.text ?? last?.parts);
+  const finish = finishOf(result.lastResponse);
+  switch (finish.kind) {
+    case 'finished':
+      console.log('final text:', result.lastResponse?.text);
+      break;
+    case 'cut_off':
+      console.warn(`the answer was cut off (${finish.detail}); raise maxOutputTokens or continue`);
+      break;
+    case 'refused':
+      console.warn(`the answer was blocked (${finish.detail})`);
+      break;
+    case 'other':
+      console.warn(`the model stopped for another reason (${finish.detail})`);
+      break;
+  }
 
   // A smoke test that never calls the tool proves nothing about the tool
-  // loop — fail loudly instead of exiting 0 on a no-op run.
-  if (result.reason !== 'done' || result.toolCallsMade === 0) {
+  // loop, and a cut-off or blocked answer is not a pass either — fail loudly
+  // instead of exiting 0.
+  if (result.reason !== 'done' || result.toolCallsMade === 0 || finish.kind !== 'finished') {
     throw new Error(
-      `expected the loop to finish 'done' having made at least one tool call, got reason=${result.reason} toolCallsMade=${result.toolCallsMade}`,
+      `expected a normal finish after at least one tool call, got reason=${result.reason} toolCallsMade=${result.toolCallsMade} finish=${finish.kind}`,
     );
   }
 }
